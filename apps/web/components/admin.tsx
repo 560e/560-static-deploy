@@ -8,6 +8,16 @@ import { api, errorText, items, useResource } from "../lib/api";
 import { canAdmin, formatBytes, formatDate, providerNames, roleNames, type Account, type ApiToken, type Member, type Provider, type ProviderId, type Stats, type Workspace } from "../lib/models";
 import { Empty, Field, Header, Loading, Problem, ProviderMark, SectionHead, Status } from "./ui";
 
+function AccountTokenField({ replacement = false }: { replacement?: boolean }) {
+  const [reveal, setReveal] = useState(false);
+  return <Field label={replacement ? "新 API Token" : "API Token"} help={replacement ? "留空保留已保存的令牌。更换后请重新验证连接。" : "凭证通过加密保存。"}>
+    <span className="password-field">
+      <input name="token" placeholder="粘贴托管服务 API Token" required={!replacement} minLength={8} maxLength={4096} type={reveal ? "text" : "password"} autoComplete="off" />
+      <button type="button" className="icon-button" aria-label={reveal ? "隐藏 Token" : "显示 Token"} onClick={() => setReveal(!reveal)}>{reveal ? <EyeOff size={17} /> : <Eye size={17} />}</button>
+    </span>
+  </Field>;
+}
+
 export function Accounts({ workspace }: { workspace: Workspace }) {
   const id = workspace.id;
   const load = useCallback(async (signal: AbortSignal) => {
@@ -17,7 +27,7 @@ export function Accounts({ workspace }: { workspace: Workspace }) {
   const result = useResource(["account-management", id], load);
   const [show, setShow] = useState(false);
   const [provider, setProvider] = useState<ProviderId>("cloudflare-workers");
-  const [reveal, setReveal] = useState(false);
+  const [active, setActive] = useState<{ id: string; mode: "view" | "edit" } | null>(null);
   const [failure, setFailure] = useState("");
   const [success, setSuccess] = useState("");
   const [busy, setBusy] = useState("");
@@ -27,6 +37,11 @@ export function Accounts({ workspace }: { workspace: Workspace }) {
   const selectedProvider = available.some(item => item.id === provider) ? provider : available[0]?.id ?? provider;
   const edgeOne = selectedProvider === "tencent-edgeone";
 
+  function open(accountId: string, mode: "view" | "edit") {
+    setShow(false); setFailure(""); setSuccess("");
+    setActive(current => current?.id === accountId && current.mode === mode ? null : { id: accountId, mode });
+  }
+
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const fields = new FormData(event.currentTarget);
@@ -34,7 +49,27 @@ export function Accounts({ workspace }: { workspace: Workspace }) {
     try {
       const fieldsForProvider = edgeOne ? { region: fields.get("region"), area: fields.get("area") } : { accountId: String(fields.get("accountId")).trim() };
       await api<Account>("/provider-accounts", id, { body: { provider: selectedProvider, name: String(fields.get("name")).trim(), token: String(fields.get("token")).trim(), ...fieldsForProvider } });
-      setShow(false); setReveal(false); setSuccess("托管账户已保存。"); result.reload();
+      setShow(false); setSuccess("托管账户已保存。"); result.reload();
+    } catch (error) { setFailure(errorText(error)); }
+    finally { setBusy(""); }
+  }
+
+  async function update(event: FormEvent<HTMLFormElement>, account: Account) {
+    event.preventDefault();
+    const fields = new FormData(event.currentTarget);
+    const name = String(fields.get("name")).trim();
+    const token = String(fields.get("token") ?? "").trim();
+    const accountId = String(fields.get("accountId") ?? "").trim().toLowerCase();
+    setFailure(""); setSuccess(""); setBusy("edit");
+    try {
+      await api<Account>("/provider-accounts/" + account.id, id, { method: "PATCH", body: {
+        name,
+        ...(token && { token }),
+        ...(accountId && accountId !== account.accountId ? { accountId } : {}),
+      } });
+      setActive({ id: account.id, mode: "view" });
+      setSuccess("托管账户已更新。");
+      result.reload();
     } catch (error) { setFailure(errorText(error)); }
     finally { setBusy(""); }
   }
@@ -52,10 +87,10 @@ export function Accounts({ workspace }: { workspace: Workspace }) {
   }
 
   return <>
-    <Header title="托管账户" description="连接并验证静态站点发布所用的服务账户。" actions={writable && <button className="button primary" onClick={() => { setShow(!show); setFailure(""); setSuccess(""); }}><Plus size={17} />连接账户</button>} />
-    <Problem message={result.error ?? failure} retry={result.error ? result.reload : undefined} />
+    <Header title="托管账户" description="连接并验证静态站点发布所用的服务账户。" actions={writable && <button className="button primary" disabled={Boolean(busy)} onClick={() => { setShow(!show); setActive(null); setFailure(""); setSuccess(""); }}><Plus size={17} />连接账户</button>} />
+    <Problem message={result.error ?? (active?.mode === "edit" ? undefined : failure)} retry={result.error ? result.reload : undefined} />
     {success && <div className="notice good" role="status"><CheckCircle2 size={17} />{success}</div>}
-    {show && writable && <section className="panel form-panel"><SectionHead title="连接托管账户" action={<button className="icon-button" aria-label="关闭账户表单" onClick={() => { setShow(false); setReveal(false); setFailure(""); }}><X size={18} /></button>} />
+    {show && writable && <section className="panel form-panel"><SectionHead title="连接托管账户" action={<button className="icon-button" aria-label="关闭账户表单" disabled={Boolean(busy)} onClick={() => { setShow(false); setFailure(""); }}><X size={18} /></button>} />
       <form className="stack" onSubmit={save}>
         <div className="form-columns">
           <Field label="托管平台"><select value={selectedProvider} onChange={event => setProvider(event.target.value as ProviderId)} required>{available.map(item => <option key={item.id} value={item.id}>{item.name ?? providerNames[item.id]}</option>)}</select></Field>
@@ -63,17 +98,62 @@ export function Accounts({ workspace }: { workspace: Workspace }) {
         </div>
         {edgeOne ? <div className="form-columns"><Field label="账户区域"><select name="region"><option value="global">国际站</option><option value="china">中国站</option></select></Field><Field label="加速区域"><select name="area"><option value="global">全球</option><option value="overseas">中国大陆以外</option><option value="mainland">中国大陆</option></select></Field></div> :
           <Field label="Cloudflare Account ID"><input name="accountId" required pattern="[a-fA-F0-9]{32}" placeholder="输入 32 位 Cloudflare 账户标识" autoComplete="off" /></Field>}
-        <Field label="API Token" help="凭证通过加密保存。"><span className="password-field"><input name="token" placeholder="粘贴托管服务 API Token" required type={reveal ? "text" : "password"} autoComplete="off" /><button type="button" className="icon-button" aria-label={reveal ? "隐藏 Token" : "显示 Token"} onClick={() => setReveal(!reveal)}>{reveal ? <EyeOff size={17} /> : <Eye size={17} />}</button></span></Field>
+        <AccountTokenField />
         {!available.length && <p className="muted">当前没有可配置的托管平台。</p>}
-        <div className="inline-actions"><button className="button primary" disabled={Boolean(busy) || !available.length}>保存账户</button><button className="button ghost" type="button" onClick={() => { setShow(false); setReveal(false); setFailure(""); }}>取消</button></div>
+        <div className="inline-actions"><button className="button primary" disabled={Boolean(busy) || !available.length}>保存账户</button><button className="button ghost" type="button" disabled={Boolean(busy)} onClick={() => { setShow(false); setFailure(""); }}>取消</button></div>
       </form>
     </section>}
     {result.loading && !result.data ? <Loading /> : result.data && <section className="panel form-panel"><SectionHead title="已连接的账户" />
-      {result.data.accounts.length ? <div className="detail-list">{result.data.accounts.map(account => <div className="account-row" key={account.id}>
-        <ProviderMark provider={account.provider} /><span><strong>{account.name}</strong><small>{providerNames[account.provider] ?? account.provider}{account.region ? " · " + account.region : ""} {account.credential?.masked ?? account.credentialMask ?? account.tokenMask ?? account.maskedToken}</small></span>
-        <span className="account-status"><Status value={account.enabled === false ? "DISABLED" : account.connection ?? account.status} /><small>{account.checkedAt || account.lastCheckedAt ? formatDate(account.checkedAt ?? account.lastCheckedAt) : ""}</small></span>
-        {writable && <button className="button secondary compact" disabled={Boolean(busy)} onClick={() => void test(account)}>{busy === account.id ? "验证中…" : "验证连接"}</button>}
-      </div>)}</div> : <Empty title="暂无托管账户" description="连接工作空间的托管账户，开始发布静态项目。" icon={Cloud} action={writable && !show && <button className="button secondary" onClick={() => setShow(true)}><Plus size={16} />连接账户</button>} />}
+      {result.data.accounts.length ? <div className="detail-list">{result.data.accounts.map(account => {
+        const mode = active?.id === account.id ? active.mode : undefined;
+        const status = account.enabled === false ? "DISABLED" : account.connection ?? account.status;
+        const checked = account.checkedAt ?? account.lastCheckedAt;
+        const masked = account.credential?.masked ?? account.credentialMask ?? account.tokenMask ?? account.maskedToken;
+        const isEdgeOne = account.provider === "tencent-edgeone";
+        const editableId = !account.sourceAccountId && account._count?.targets === 0;
+        return <div key={account.id}>
+          <div className="account-row">
+            <ProviderMark provider={account.provider} /><span><strong>{account.name}</strong><small>{providerNames[account.provider]} {masked}</small></span>
+            <span className="account-status"><Status value={status} />{checked && <small>{formatDate(checked)}</small>}</span>
+            <div className="inline-actions">
+              <button className="button secondary compact" aria-label={"查看 " + account.name} aria-expanded={mode === "view"} disabled={Boolean(busy)} onClick={() => open(account.id, "view")}>查看</button>
+              {writable && <>
+                <button className="button secondary compact" aria-label={"编辑 " + account.name} aria-expanded={mode === "edit"} disabled={Boolean(busy)} onClick={() => open(account.id, "edit")}>编辑</button>
+                <button className="button secondary compact" disabled={Boolean(busy) || mode === "edit"} onClick={() => void test(account)}>{busy === account.id ? "验证中…" : "验证连接"}</button>
+              </>}
+            </div>
+          </div>
+          {mode === "view" && <section className="account-details stack" aria-label="账户详情">
+            <SectionHead title="账户详情" />
+            <dl className="info-grid">
+              <div><dt>账户名称</dt><dd>{account.name}</dd></div>
+              <div><dt>托管平台</dt><dd>{providerNames[account.provider]}</dd></div>
+              {isEdgeOne ? <>
+                <div><dt>账户区域</dt><dd>{account.region === "china" ? "中国站" : "国际站"}</dd></div>
+                <div><dt>加速区域</dt><dd>{account.area === "mainland" ? "中国大陆" : account.area === "overseas" ? "中国大陆以外" : "全球"}</dd></div>
+              </> : <div><dt>Cloudflare Account ID</dt><dd><code>{account.accountId ?? "—"}</code></dd></div>}
+              <div><dt>API Token</dt><dd>{masked ?? "—"}</dd></div>
+              <div><dt>连接状态</dt><dd><Status value={status} /></dd></div>
+              <div><dt>上次验证</dt><dd>{formatDate(checked)}</dd></div>
+            </dl>
+          </section>}
+          {mode === "edit" && writable && <section className="account-details stack" aria-label="编辑托管账户">
+            <SectionHead title="编辑托管账户" />
+            <form className="stack" onSubmit={event => void update(event, account)}>
+              <Field label="账户名称"><input name="name" defaultValue={account.name} required maxLength={100} /></Field>
+              {!isEdgeOne && <Field label="Cloudflare Account ID" help={editableId ? "修改后请重新验证连接。" : "该账户保留现有账户标识。"}>
+                <input name="accountId" defaultValue={account.accountId ?? ""} required pattern="[a-fA-F0-9]{32}" disabled={!editableId} autoComplete="off" />
+              </Field>}
+              {account.sourceAccountId ? <p className="muted">共享账户的令牌由账户所有者维护。</p> : <AccountTokenField replacement />}
+              <Problem message={failure} />
+              <div className="inline-actions">
+                <button className="button primary" disabled={Boolean(busy)}>{busy === "edit" ? "保存中…" : "保存修改"}</button>
+                <button className="button ghost" type="button" disabled={Boolean(busy)} onClick={() => open(account.id, "view")}>取消</button>
+              </div>
+            </form>
+          </section>}
+        </div>;
+      })}</div> : <Empty title="暂无托管账户" description="连接工作空间的托管账户，开始发布静态项目。" icon={Cloud} action={writable && !show && <button className="button secondary" onClick={() => setShow(true)}><Plus size={16} />连接账户</button>} />}
     </section>}
   </>;
 }

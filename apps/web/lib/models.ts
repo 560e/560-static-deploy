@@ -12,7 +12,7 @@ export type Account = {
   id: string; provider: ProviderId; name: string; accountId?: string; region?: string; area?: string;
   credentialMask?: string; tokenMask?: string; maskedToken?: string; status?: string; connection?: string;
   credential?: { masked?: string }; enabled?: boolean; createdAt?: string;
-  lastCheckedAt?: string; checkedAt?: string;
+  lastCheckedAt?: string; checkedAt?: string; sourceAccountId?: string | null; _count?: { targets: number };
 };
 export type Target = {
   id: string; accountId?: string; name?: string; provider?: ProviderId; url?: string | null;

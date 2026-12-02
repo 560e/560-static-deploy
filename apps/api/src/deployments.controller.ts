@@ -58,9 +58,16 @@ export class DeploymentsController {
       remoteProjectId = found.id;
     }
     const identity = [account.provider, account.accountId ?? account.id, remoteName].join(':');
-    const existing = await this.ctx.db.deploymentTarget.findUnique({ where: { identity } });
-    if (existing?.projectId === projectId && existing.accountId === account.id) return existing;
     return this.ctx.db.$transaction(async tx => {
+      await tx.$queryRaw(Prisma.sql`SELECT id FROM provider_accounts WHERE id = CAST(${account.id} AS uuid) FOR UPDATE`);
+      const current = await tx.providerAccount.findFirst({
+        where: { id: account.id, enabled: true, deletedAt: null }, select: { accountId: true },
+      });
+      if (!current || current.accountId !== account.accountId) {
+        throw new ApiError(409, 'ACCOUNT_CHANGED', '托管账户配置已更新，请重新选择托管目标');
+      }
+      const existing = await tx.deploymentTarget.findUnique({ where: { identity } });
+      if (existing?.projectId === projectId && existing.accountId === account.id) return existing;
       const target = await tx.deploymentTarget.create({ data: {
         workspaceId: actor.workspaceId, projectId, accountId: account.id, provider: account.provider, name: remoteName, identity,
         remoteProjectId, remoteIdentity: remoteProjectId ? [account.provider, scope, remoteProjectId].join(':') : undefined,

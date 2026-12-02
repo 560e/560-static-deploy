@@ -3,6 +3,45 @@ import { randomUUID } from 'node:crypto';
 
 test.skip(!process.env.TEST_DATABASE_URL || !process.env.TEST_REDIS_URL, 'Requires isolated PostgreSQL and Redis');
 
+test('an administrator can view and edit a saved Cloudflare account', async ({ page, baseURL }) => {
+  await page.goto('/');
+  await page.getByLabel('邮箱').fill('integration-admin@deploy.test');
+  await page.getByLabel('密码', { exact: true }).fill('integration-only-strong-password');
+  await page.getByRole('button', { name: '登录', exact: true }).click();
+  await expect(page.getByRole('link', { name: '托管账户' })).toBeVisible();
+  const session = await (await page.request.get('/api/v1/auth/session')).json();
+  const name = 'Pages 编辑验收 ' + randomUUID().slice(0, 8);
+  const originalId = 'abcdef0123456789abcdef0123456789';
+  const correctedId = '1234567890abcdef1234567890abcdef';
+  const originalToken = 'browser-fixture-original-demo';
+  const newToken = 'browser-fixture-replacement-safe';
+  const created = await page.request.post('/api/v1/provider-accounts', {
+    headers: { Origin: baseURL!, 'X-Workspace-Id': session.workspaces[0].id },
+    data: { provider: 'cloudflare-pages', name, accountId: originalId, token: originalToken },
+  });
+  expect(created.status()).toBe(201);
+
+  await page.getByRole('link', { name: '托管账户' }).click();
+  await page.getByRole('button', { name: '查看 ' + name, exact: true }).click();
+  const details = page.getByRole('region', { name: '账户详情' });
+  await expect(details).toContainText(originalId);
+  await expect(details).toContainText('••••demo');
+  await expect(details).not.toContainText(originalToken);
+  await page.getByRole('button', { name: '编辑 ' + name, exact: true }).click();
+  await expect(page.getByLabel('新 API Token')).toHaveValue('');
+  await page.getByLabel('账户名称').fill(name + ' 已修正');
+  await page.getByLabel('Cloudflare Account ID').fill(correctedId);
+  await page.getByRole('button', { name: '保存修改' }).click();
+  await expect(details).toContainText(correctedId);
+  await expect(details).toContainText('••••demo');
+
+  await page.getByRole('button', { name: '编辑 ' + name + ' 已修正', exact: true }).click();
+  await page.getByLabel('新 API Token').fill(newToken);
+  await page.getByRole('button', { name: '保存修改' }).click();
+  await expect(details).toContainText('••••safe');
+  await expect(details).not.toContainText(newToken);
+});
+
 test('the management console queues a real database-backed HTML release', async ({ page, baseURL }) => {
   await page.goto('/');
   await page.getByLabel('邮箱').fill('integration-admin@deploy.test');

@@ -114,6 +114,9 @@ test.skipIf(!enabled)('real HTTP sessions, scoped access, immutable upload, and 
   const share = await call('/provider-accounts/' + account.data.id + '/share', { method: 'POST', body: { workspaceId: space.data.id, confirmTerms: true } });
   expect(share.response.status, JSON.stringify(share.data)).toBe(201);
   expect(share.data.id).not.toBe(account.data.id);
+  const differentAccountId = { accountId: '1234567890abcdef1234567890abcdef' };
+  const sharedEdit = await call('/provider-accounts/' + account.data.id, { method: 'PATCH', body: differentAccountId });
+  expect(sharedEdit.response.status).toBe(409);
   const recipient = await call('/provider-accounts', { workspace: space.data.id });
   expect(recipient.data.items.map((item: { id: string }) => item.id)).toContain(share.data.id);
   const remote = await call('/provider-accounts/' + share.data.id + '/remote-projects', { workspace: space.data.id });
@@ -155,6 +158,8 @@ test.skipIf(!enabled)('real HTTP sessions, scoped access, immutable upload, and 
 
   const target = await call('/projects/' + privateId + '/targets', { method: 'POST', body: { accountId: account.data.id } });
   expect(target.response.status, JSON.stringify(target.data)).toBe(201);
+  const boundEdit = await call('/provider-accounts/' + account.data.id, { method: 'PATCH', body: differentAccountId });
+  expect(boundEdit.response.status).toBe(409);
   const request = { versionId: release.data.id, targetIds: [target.data.id] };
   const idempotency = unique();
   const batchPath = '/projects/' + privateId + '/deployments';

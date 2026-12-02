@@ -190,7 +190,8 @@ export class ProjectAccountsController {
   async accounts(@Req() request: Request, @Query() query: Request['query']) {
     const actor = await this.ctx.identity(request, 'accounts:read');
     return paginated(await this.ctx.db.providerAccount.findMany({
-      where: { workspaceId: actor.workspaceId, deletedAt: null }, select: accountPublic,
+      where: { workspaceId: actor.workspaceId, deletedAt: null },
+      select: { ...accountPublic, _count: { select: { targets: true } } },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], ...pageQuery(query),
     }), page(query).limit);
   }
@@ -218,13 +219,39 @@ export class ProjectAccountsController {
   async updateAccount(@Req() request: Request, @Param('id') id: string, @Body() body: unknown) {
     const actor = await this.ctx.identity(request, 'accounts:write');
     const account = await accountIn(this.ctx, actor, id);
-    const { token, ...details } = parse(z.object({ name: name.optional(), token: accountInput.shape.token.optional(), enabled: z.boolean().optional() }), body);
+    const { token, accountId, ...details } = parse(z.object({
+      name: name.optional(), token: accountInput.shape.token.optional(), enabled: z.boolean().optional(), accountId: accountInput.shape.accountId,
+    }), body);
     if (account.sourceAccountId && (token || details.enabled === true)) throw new ApiError(409, 'SHARED_ACCOUNT', '共享账户的凭证与启用状态由所有者维护');
     const credential = token ? { ...this.ctx.cipher.seal(token, credentialContext(account)), masked: maskedToken(token) } : undefined;
     return this.ctx.db.$transaction(async tx => {
+      let accountIdChanged = false;
+      if (accountId !== undefined) {
+        if (account.provider === 'tencent-edgeone') throw new ApiError(400, 'INVALID_INPUT', '此托管平台使用账户区域');
+        await tx.$queryRaw(Prisma.sql`SELECT id FROM provider_accounts WHERE id = CAST(${account.id} AS uuid) FOR UPDATE`);
+        const current = await tx.providerAccount.findFirst({
+          where: { id: account.id, deletedAt: null }, select: { accountId: true, _count: { select: { targets: true } } },
+        });
+        if (!current) throw missing();
+        accountIdChanged = current.accountId !== accountId;
+        if (accountIdChanged) {
+          const shared = account.sourceAccountId || await tx.providerAccount.findFirst({
+            where: { sourceAccountId: account.id, deletedAt: null }, select: { id: true },
+          });
+          if (shared || current._count.targets) {
+            throw new ApiError(409, 'ACCOUNT_ID_IN_USE', '已关联发布目标或共享的账户不能更改 Cloudflare Account ID');
+          }
+          await tx.providerQuotaSnapshot.deleteMany({ where: { accountId: account.id, source: 'PROVIDER_API' } });
+        }
+      }
       const result = await tx.providerAccount.update({
         where: { id: account.id, deletedAt: null },
-        data: { ...details, ...(credential ? { connection: 'UNTESTED', credential: { upsert: { create: credential, update: credential } } } : {}) },
+        data: {
+          ...details,
+          ...(accountIdChanged ? { accountId } : {}),
+          ...(credential || accountIdChanged ? { connection: 'UNTESTED', lastCheckedAt: null } : {}),
+          ...(credential ? { credential: { upsert: { create: credential, update: credential } } } : {}),
+        },
         select: accountPublic,
       });
       if (!account.sourceAccountId && (details.enabled === false || token)) {
@@ -234,7 +261,7 @@ export class ProjectAccountsController {
           await tx.providerAccount.update({
             where: { id: grant.id }, data: {
               ...(details.enabled === false ? { enabled: false } : {}),
-              ...(reencrypted ? { connection: 'UNTESTED', credential: { upsert: { create: reencrypted, update: reencrypted } } } : {}),
+              ...(reencrypted ? { connection: 'UNTESTED', lastCheckedAt: null, credential: { upsert: { create: reencrypted, update: reencrypted } } } : {}),
             },
           });
         }
@@ -324,7 +351,11 @@ export class ProjectAccountsController {
       code = error instanceof ProviderError ? error.code : 'CONNECTION_ERROR';
     }
     const connection = code ? 'ERROR' : 'CONNECTED';
-    await this.ctx.db.providerAccount.updateMany({ where: { id, credential: { updatedAt: account.credential?.updatedAt } }, data: { connection, lastCheckedAt } });
+    const applied = await this.ctx.db.providerAccount.updateMany({
+      where: { id, deletedAt: null, accountId: account.accountId, credential: { updatedAt: account.credential?.updatedAt } },
+      data: { connection, lastCheckedAt },
+    });
+    if (!applied.count) throw new ApiError(409, 'ACCOUNT_CHANGED', '账户配置已更新，请重新验证连接');
     await this.ctx.audit(actor, request, code ? 'account.test-failed' : 'account.test-passed', id);
     return { id, connection, lastCheckedAt, code };
   }
