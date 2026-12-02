@@ -3,7 +3,7 @@
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Activity, Archive, ArrowLeft, ArrowRight, ArrowUpRight, Boxes, CheckCircle2, ChevronRight, Cloud, Code2, Download, Folder, Globe2, HardDrive, Layers3, LayoutGrid, List, Plus, Rocket, Search, Trash2, X } from "lucide-react";
+import { Activity, Archive, ArrowLeft, ArrowRight, ArrowUpRight, Boxes, CheckCircle2, ChevronRight, Cloud, Download, Folder, Globe2, HardDrive, Layers3, LayoutGrid, List, Plus, Rocket, Search, Trash2, X } from "lucide-react";
 import { type FormEvent, useCallback, useState } from "react";
 import { api, downloadVersion, errorText, items, useResource } from "../lib/api";
 import { canAdmin, canWrite, defaultProjectType, formatBytes, formatDate, webUrl, type Deployment, type Domain, type Project, type Stats, type Target, type Version, type Workspace } from "../lib/models";
@@ -42,14 +42,20 @@ export function Dashboard({ workspace }: { workspace: Workspace }) {
     { name: "发布次数", value: stats?.deployments ?? recent?.length, icon: Rocket, color: "amber", link: "/deployments", description: "工作空间发布任务" }
   ];
   return <>
-    <Header title="工作台概览" description="查看工作空间中的静态项目与发布活动。" actions={writable && <NewRelease />} />
-    {writable && <section className="welcome"><div className="welcome-content"><span><Rocket size={15} />静态站点发布</span><h2>发布你的下一个站点</h2><p>上传 HTML、ZIP 或静态目录，选择托管目标并跟踪 HTTPS 验证。</p><Link href="/deployments/new" className="button welcome-button">开始发布<ArrowRight size={16} /></Link></div><div className="welcome-art" aria-hidden="true"><i /><i /><i /><span className="welcome-cube"><Layers3 size={55} strokeWidth={1.15} /></span><span className="node node-one"><Cloud size={21} /></span><span className="node node-two"><Globe2 size={19} /></span><span className="node node-three"><Code2 size={21} /></span></div></section>}
+    <Header title="工作台概览" description="查看工作空间中的静态项目与发布活动。" />
+    {writable && <section className="welcome">
+      <div className="welcome-content">
+        <h2>发布静态站点</h2>
+        <p>上传 HTML、ZIP 或静态目录，发布后自动验证 HTTPS。</p>
+        <Link href="/deployments/new" className="button primary welcome-button">开始发布<ArrowRight size={16} /></Link>
+      </div>
+      <div className="deployment-artwork welcome-art" aria-hidden="true" />
+    </section>}
     <Problem message={result.error ?? result.data?.failure} retry={result.reload} />
     <div className="stats-grid">{statCards.map(({ name, value, icon: Icon, color, link, description }) => <Link href={link} className="stat-card panel" key={name}>
       <div className="stat-top"><span className={"stat-icon " + color}><Icon size={19} strokeWidth={1.8} /></span><ArrowUpRight size={15} /></div>
       <span className="stat-name">{name}</span><strong>{value?.toLocaleString("zh-CN") ?? "—"}</strong><small>{description}</small>
     </Link>)}</div>
-    <ProviderUsage key={workspace.id} workspace={workspace} />
     <div className="dashboard-columns">
       <section className="panel dash-panel"><SectionHead title="发布趋势" description="近 7 天的发布任务" action={<span className="chart-legend"><i />已验证<i />其他发布</span>} />
         {recent ? <ReleaseTrend data={recent} /> : result.loading ? <Loading /> : <Empty title="发布趋势暂不可用" icon={Activity} />}
@@ -59,6 +65,7 @@ export function Dashboard({ workspace }: { workspace: Workspace }) {
           result.loading ? <Loading /> : <Empty title={projects ? "暂无项目" : "项目列表暂不可用"} description={projects && "创建发布后，项目会显示在这里。"} icon={Folder} />}
       </section>
     </div>
+    <ProviderUsage key={workspace.id} workspace={workspace} />
     <section className="panel dash-panel"><SectionHead title="近期发布" action={<TextLink href="/deployments">查看发布记录</TextLink>} />
       {recent?.length ? <DeploymentTable deployments={recent.slice(0, 5)} projects={projects} /> : result.loading ? <Loading /> : <Empty title={recent ? "暂无发布记录" : "发布记录暂不可用"} icon={Activity} />}
     </section>

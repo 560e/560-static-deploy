@@ -4,8 +4,8 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { Activity, ArrowRight, ArrowUpRight, BookOpen, Boxes, ChevronDown, CircleUserRound, Command, KeyRound, LayoutGrid, LogOut, Menu, Moon, PackageOpen, Server, Settings2, Sun, UsersRound, X } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { Activity, ArrowRight, ArrowUpRight, BookOpen, Boxes, ChevronDown, ChevronRight, CircleUserRound, Ellipsis, KeyRound, LayoutGrid, LogOut, Moon, Server, Settings2, Sun, UsersRound, X } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 import { siteSettingsPath, type SiteSettings } from "../../../packages/site-settings";
@@ -35,6 +35,12 @@ const navigation = [
     { href: "/platform", label: "平台管理", icon: UsersRound }
   ] }
 ];
+
+const mobileNavigation = navigation[0].links.slice(0, 3);
+
+function currentPage(pathname: string, href: string) {
+  return pathname === href || (href !== "/" && pathname.startsWith(href + "/"));
+}
 
 const themes = ["system", "light", "dark"] as const;
 type Theme = typeof themes[number];
@@ -70,11 +76,7 @@ function Login({ settings, onSuccess }: { settings: SiteSettings; onSuccess(sess
       </div>
       <SiteCopyright className="login-footer" text={settings.copyrightText} />
     </div>
-    <div className="login-art" aria-hidden="true">
-      <div className="art-label"><Command size={16} /> STATIC DEPLOY</div>
-      <div className="login-orbits"><i /><i /><i /><i /><span className="orbit-core"><PackageOpen strokeWidth={1.35} /></span><span className="orbit-point one" /><span className="orbit-point two" /><span className="orbit-point three" /></div>
-      <div className="art-copy"><strong>静态内容<br />一处管理，多处发布</strong><p>统一上传、交付和验证你的站点版本。</p></div>
-    </div>
+    <div className="login-art" aria-hidden="true"><div className="deployment-artwork" /></div>
   </main>;
 }
 
@@ -91,6 +93,29 @@ export function Workbench({ initialSiteSettings }: { initialSiteSettings: SiteSe
   const [theme, setTheme] = useState<Theme>("system");
   const [logoutError, setLogoutError] = useState("");
   const [logoutBusy, setLogoutBusy] = useState(false);
+  const mobileMenuButton = useRef<HTMLButtonElement>(null);
+  const mobileDismissButton = useRef<HTMLButtonElement>(null);
+
+  const dismissNavigation = useCallback(() => {
+    setMenuOpen(false);
+    requestAnimationFrame(() => mobileMenuButton.current?.focus());
+  }, []);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const smallScreen = matchMedia("(max-width: 820px)");
+    const closeOnResize = () => { if (!smallScreen.matches) setMenuOpen(false); };
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") dismissNavigation();
+    };
+    mobileDismissButton.current?.focus();
+    smallScreen.addEventListener("change", closeOnResize);
+    document.addEventListener("keydown", closeOnEscape);
+    return () => {
+      smallScreen.removeEventListener("change", closeOnResize);
+      document.removeEventListener("keydown", closeOnEscape);
+    };
+  }, [menuOpen, dismissNavigation]);
 
   const refreshSession = useCallback(async (signal?: AbortSignal) => {
     setSessionError("");
@@ -123,11 +148,12 @@ export function Workbench({ initialSiteSettings }: { initialSiteSettings: SiteSe
 
   const workspace = session?.workspaces.find(value => value.id === workspaceId) ?? session?.workspaces[0];
   const parts = pathname.split("/").filter(Boolean);
-  const title = parts[0] === "deployments" && parts[1] === "new" ? "新建发布" : navigation.flatMap(group => group.links).find(item => item.href === "/" + (parts[0] ?? ""))?.label ?? "工作台";
+  const title = parts[0] === "deployments" && parts[1] === "new" ? "新建发布" : navigation.flatMap(group => group.links).find(item => currentPage(pathname, item.href))?.label ?? "工作台";
 
   function pickTheme(value: Theme) { setTheme(value); localStorage.setItem("560deploy-theme", value); }
 
   async function logout() {
+    if (menuOpen) dismissNavigation();
     setLogoutBusy(true);
     setLogoutError("");
     try {
@@ -174,10 +200,11 @@ export function Workbench({ initialSiteSettings }: { initialSiteSettings: SiteSe
   }
 
   return <>{documentMetadata}<div className="shell">
-    <button type="button" aria-label="关闭导航" className={"menu-scrim " + (menuOpen ? "visible" : "")} onClick={() => setMenuOpen(false)} />
-    <aside className={"sidebar " + (menuOpen ? "open" : "")}>
+    <a href="#main-content" className="skip-navigation" tabIndex={menuOpen ? -1 : undefined} aria-hidden={menuOpen}>跳到主要内容</a>
+    <button type="button" tabIndex={-1} aria-hidden="true" className={"menu-scrim " + (menuOpen ? "visible" : "")} onClick={dismissNavigation} />
+    <aside id="console-sidebar" className={"sidebar " + (menuOpen ? "open" : "")}>
       <Link href="/" className="brand-link" onClick={() => setMenuOpen(false)}><Brand settings={settings} /></Link>
-      <button className="icon-button mobile-dismiss" aria-label="关闭导航" onClick={() => setMenuOpen(false)}><X size={19} /></button>
+      <button ref={mobileDismissButton} className="icon-button mobile-dismiss" aria-label="关闭导航" onClick={dismissNavigation}><X size={19} /></button>
       <label className="workspace-picker"><span className="workspace-icon">{workspace.name.slice(0, 1).toUpperCase()}</span><span><small>当前工作空间</small><strong>{workspace.name}</strong></span><ChevronDown size={16} />
         <select aria-label="切换工作空间" value={workspace.id} onChange={event => {
           const value = event.target.value;
@@ -192,8 +219,10 @@ export function Workbench({ initialSiteSettings }: { initialSiteSettings: SiteSe
       <nav className="navigation" aria-label="主导航">{navigation.map(group => <div className="nav-group" key={group.heading}>
         <span>{group.heading}</span>{group.links.map(item => {
           if (item.href === "/platform" && !session.user.globalAdmin) return null;
-          const selected = item.href === "/" ? pathname === "/" : pathname === item.href || pathname.startsWith(item.href + "/");
-          return <Link key={item.href} href={item.href} aria-current={selected ? "page" : undefined} className={"nav-item" + (selected ? " selected" : "")} onClick={() => setMenuOpen(false)}><item.icon size={18} strokeWidth={1.8} />{item.label}</Link>;
+          const selected = currentPage(pathname, item.href);
+          return <Link key={item.href} href={item.href} aria-current={selected ? "page" : undefined} className={"nav-item" + (selected ? " selected" : "")} onClick={() => setMenuOpen(false)}>
+            <span className="nav-icon"><item.icon size={17} strokeWidth={1.8} /></span>{item.label}
+          </Link>;
         })}
       </div>)}</nav>
       <div className="sidebar-foot"><Link href="/developer" className="nav-item" onClick={() => setMenuOpen(false)}><BookOpen size={18} strokeWidth={1.8} />接入指南<ArrowUpRight size={14} className="guide-arrow" /></Link><div className="identity">
@@ -202,14 +231,24 @@ export function Workbench({ initialSiteSettings }: { initialSiteSettings: SiteSe
         <button className="icon-button" aria-label="退出登录" title="退出登录" disabled={logoutBusy} onClick={() => void logout()}><LogOut size={17} /></button>
       </div></div>
     </aside>
-    <div className="body-area">
-      <header className="topbar"><div className="breadcrumbs"><button className="icon-button mobile-menu" aria-label="打开导航" aria-expanded={menuOpen} onClick={() => setMenuOpen(true)}><Menu size={21} /></button><span className="crumb-root"><LayoutGrid size={16} />工作台</span><span className="divider-crumb">/</span><span>{title}</span></div><div className="top-actions">
-        <button className="icon-button" title="切换显示主题" aria-label="切换显示主题" onClick={() => pickTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark")}>{theme === "dark" ? <Sun size={18} /> : <Moon size={18} />}</button>
-        <span className="top-divider" />
+    <div className="body-area" inert={menuOpen}>
+      <header className="topbar"><div className="breadcrumbs"><span className="crumb-root"><LayoutGrid size={16} />工作台</span><ChevronRight className="divider-crumb" size={13} aria-hidden="true" /><span>{title}</span></div><div className="top-actions">
+        <button className="icon-button" title="切换显示主题" aria-label="切换显示主题" onClick={() => pickTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark")}>
+          <Sun size={18} className="theme-sun" /><Moon size={18} className="theme-moon" />
+        </button>
         <Link href="/settings" className="icon-button" aria-label="工作空间设置" title="工作空间设置"><CircleUserRound size={20} /></Link>
       </div></header>
-      <main className="content" id="main-content" key={workspace.id}>{logoutError && <Problem message={logoutError} />}{screen}</main>
+      <main className="content" id="main-content" tabIndex={-1} key={workspace.id}>{logoutError && <Problem message={logoutError} />}{screen}</main>
       <SiteCopyright className="console-footer" text={settings.copyrightText} />
+      <nav className="mobile-dock" aria-label="移动导航">
+        {mobileNavigation.map(item => <Link key={item.href} href={item.href} aria-current={currentPage(pathname, item.href) ? "page" : undefined}>
+          <item.icon size={20} strokeWidth={1.9} /><span>{item.label}</span>
+        </Link>)}
+        <button className={mobileNavigation.some(item => currentPage(pathname, item.href)) ? undefined : "selected"} type="button" ref={mobileMenuButton}
+          aria-label="更多，打开导航" aria-expanded={menuOpen} aria-controls="console-sidebar" onClick={() => setMenuOpen(true)}>
+          <Ellipsis size={22} /><span>更多</span>
+        </button>
+      </nav>
     </div>
   </div></>;
 }

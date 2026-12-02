@@ -16,8 +16,9 @@ function textSettings({ title, subtitle, copyrightText }: SiteSettings): SiteTex
 }
 
 export function SiteCopyright({ text, className }: { text: string; className: string }) {
+  const extra = text.trim();
   return <footer className={className} role="contentinfo">
-    <small>© {new Date().getFullYear()} {copyrightOwner}{text && <> · <bdi>{text}</bdi></>}</small>
+    <small>© {new Date().getFullYear()} {copyrightOwner}{extra && extra !== copyrightOwner && <> · <bdi>{extra}</bdi></>}</small>
   </footer>;
 }
 
