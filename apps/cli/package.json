@@ -1,0 +1,15 @@
+{
+  "name": "@560/cli",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "560deploy": "./bin/560deploy.mjs"
+  },
+  "scripts": {
+    "start": "node ./bin/560deploy.mjs"
+  },
+  "dependencies": {
+    "@560/api-client": "workspace:*"
+  }
+}

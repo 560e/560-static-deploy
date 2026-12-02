@@ -1,0 +1,14 @@
+{
+  "name": "@560/mcp",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node ./src/main.ts"
+  },
+  "dependencies": {
+    "@560/api-client": "workspace:*",
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "zod": "4.6.7"
+  }
+}

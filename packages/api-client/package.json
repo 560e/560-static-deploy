@@ -1,0 +1,14 @@
+{
+  "name": "@560/api-client",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/client.ts",
+    "./files": "./src/files.ts"
+  },
+  "dependencies": {
+    "@560/validation": "workspace:*",
+    "fflate": "0.8.3"
+  }
+}
