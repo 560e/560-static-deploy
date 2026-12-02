@@ -1,12 +1,44 @@
 import { readFile } from 'node:fs/promises';
 import { expect, test, type Page } from '@playwright/test';
 
-async function login(page: Page) {
+async function login(page: Page, globalAdmin = false) {
   await page.route('**/api/v1/system/site-settings', route => route.fulfill({ json: { title: '静态发布', subtitle: '', copyrightText: '' } }));
   await page.route('**/api/v1/auth/session', route => route.fulfill({ json: {
-    user: { id: 'operations-user', email: 'operations@deploy.test', globalAdmin: false },
+    user: { id: 'operations-user', email: 'operations@deploy.test', globalAdmin },
     workspaces: [{ id: 'operations-workspace', name: '操作验收空间', role: 'ADMIN' }],
   } }));
+}
+
+for (const width of [1440, 390]) {
+  test(`platform task details do not overlap at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 860 });
+    await login(page, true);
+    const name = '发布验收'.repeat(14);
+    await page.route('**/api/v1/platform/users?*', route => route.fulfill({ json: { items: [], nextCursor: null } }));
+    await page.route('**/api/v1/platform/tasks', route => route.fulfill({ json: {
+      counts: [{ status: 'SUCCESS', count: 1 }],
+      recent: [{ id: 'layout-task', provider: 'cloudflare-workers', status: 'SUCCESS', mode: 'PRODUCTION',
+        createdAt: '2026-12-02T12:00:00.000Z', finishedAt: '2026-12-02T12:00:01.000Z', errorCode: null,
+        project: { name, workspace: { name: '操作验收空间' } } }],
+    } }));
+
+    await page.goto('/platform');
+    const tasks = page.getByRole('region', { name: '平台任务监控' });
+    const title = tasks.getByText(name, { exact: true });
+    await expect(title).toBeVisible();
+    const providerText = await tasks.getByText('Cloudflare Workers', { exact: true }).evaluate(element => {
+      const text = Array.from(element.childNodes).find(node => node.nodeType === Node.TEXT_NODE && node.textContent?.trim())!;
+      const range = document.createRange();
+      range.selectNodeContents(text);
+      const { top, right } = range.getBoundingClientRect();
+      return { top, right };
+    });
+    const projectBounds = (await title.boundingBox())!;
+    const statusBounds = (await tasks.getByText('已成功', { exact: true }).last().boundingBox())!;
+    expect(providerText.top).toBeGreaterThanOrEqual(projectBounds.y + projectBounds.height);
+    expect(providerText.right).toBeLessThanOrEqual(statusBounds.x);
+    await expect(tasks.getByText(/操作验收空间.*2026年12月2日/)).toBeVisible();
+  });
 }
 
 test('a workspace admin can retry loading, create and disable a webhook without retaining its secret', async ({ page }) => {

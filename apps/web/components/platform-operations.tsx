@@ -3,8 +3,8 @@
 import { Activity, RefreshCw, Search, UsersRound } from "lucide-react";
 import { useCallback, useState } from "react";
 import { api, errorText, useResource } from "../lib/api";
-import { formatDate, statusNames, type ProviderId } from "../lib/models";
-import { Empty, Field, Header, Loading, Problem, ProviderLabel, SectionHead, Status } from "./ui";
+import { formatDate, providerNames, statusNames, type ProviderId } from "../lib/models";
+import { Empty, Field, Header, Loading, Problem, ProviderMark, SectionHead, Status } from "./ui";
 
 type User = { id: string; name: string; email: string; active: boolean; globalAdmin: boolean; _count: { memberships: number } };
 type UserPage = { items: User[]; nextCursor: string | null };
@@ -50,7 +50,9 @@ export function PlatformOperations() {
       {!!tasks.data?.counts.length && <dl className="info-grid">{tasks.data.counts.map(({ status, count }) => <div key={status}>
         <dt>{statusNames[status] ?? status}</dt><dd>{count.toLocaleString("zh-CN")}</dd></div>)}</dl>}
       {tasks.data && (tasks.data.recent.length ? <div className="detail-list">{tasks.data.recent.map(task => <div key={task.id} className="member-row">
-        <ProviderLabel provider={task.provider} /><span><strong>{task.project.name}</strong><small>{task.project.workspace.name} · {formatDate(task.createdAt)}{task.errorCode ? " · " + task.errorCode : ""}</small></span><Status value={task.status} />
+        <ProviderMark provider={task.provider} />
+        <span><strong>{task.project.name}</strong><small><span>{providerNames[task.provider] ?? task.provider}</span> · {task.project.workspace.name} · {formatDate(task.createdAt)}{task.errorCode ? " · " + task.errorCode : ""}</small></span>
+        <Status value={task.status} />
       </div>)}</div> : <Empty title="暂无发布任务" icon={Activity} />)}
     </section>
     <section className="panel form-panel" aria-label="平台用户管理">
