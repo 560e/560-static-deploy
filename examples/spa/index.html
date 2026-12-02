@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>560 SPA 路由</title>
+<style>
+  body { margin: 4rem auto; width: min(90vw, 36rem); font: 18px/1.6 system-ui, sans-serif; color: #2d2932; }
+  nav { display: flex; gap: 1rem; border-bottom: 1px solid #b3a6bf; padding-bottom: 1rem; }
+  a { color: #673f93; } a[aria-current="page"] { font-weight: 700; }
+</style>
+<nav aria-label="站点导航">
+  <a href="/">首页</a>
+  <a href="/projects/example">项目详情</a>
+</nav>
+<main aria-live="polite">
+  <h1></h1>
+  <p></p>
+</main>
+<script src="/router.js" type="module"></script>
+</html>

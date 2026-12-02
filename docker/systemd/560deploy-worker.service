@@ -1,0 +1,27 @@
+[Unit]
+Description=560 Static Deploy deployment worker
+Wants=network-online.target
+Requires=560deploy-migrate.service
+After=network-online.target 560deploy-migrate.service redis-server.service
+
+[Service]
+Type=simple
+User=560deploy
+Group=560deploy
+WorkingDirectory=/opt/560deploy
+Environment=PATH=/opt/560deploy-node/bin:/usr/local/bin:/usr/bin:/bin
+Environment=COREPACK_HOME=/opt/560deploy-corepack
+EnvironmentFile=/etc/560deploy/common.env
+ExecStart=/opt/560deploy-node/bin/pnpm worker
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=120
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/560deploy
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

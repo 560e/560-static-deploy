@@ -1,0 +1,51 @@
+name: Publish example through 560deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      version_id:
+        description: Immutable project version ID. Leave blank to upload the checked-in example.
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: 560deploy-example
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-24.04
+    environment: sample-deploy
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        with:
+          node-version: "24.14.0"
+          package-manager-cache: false
+      - run: corepack enable
+      - run: pnpm install --frozen-lockfile
+      - name: Deploy version and wait for the verified URL
+        env:
+          DEPLOY560_ORIGIN: ${{ vars.DEPLOY560_ORIGIN }}
+          DEPLOY560_WORKSPACE: ${{ vars.DEPLOY560_WORKSPACE }}
+          DEPLOY560_TOKEN: ${{ secrets.DEPLOY560_TOKEN }}
+          PROJECT_ID: ${{ vars.DEPLOY560_PROJECT }}
+          TARGET_ID: ${{ vars.DEPLOY560_TARGET }}
+          VERSION_ID: ${{ inputs.version_id }}
+        run: |
+          if [ -n "$VERSION_ID" ]; then
+            source=(--version "$VERSION_ID")
+          elif [ "$GITHUB_RUN_ATTEMPT" = 1 ]; then
+            source=(examples/single-html/v2.html --message "GitHub ${GITHUB_SHA}")
+          else
+            echo "Check the prior deployment, then dispatch with its immutable version ID if needed." >&2
+            exit 2
+          fi
+          node apps/cli/bin/560deploy.mjs deploy "${source[@]}" \
+            --project "$PROJECT_ID" --target "$TARGET_ID" --idempotency-key "gha-${GITHUB_RUN_ID}" --wait --json

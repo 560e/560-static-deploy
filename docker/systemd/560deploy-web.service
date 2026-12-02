@@ -1,0 +1,26 @@
+[Unit]
+Description=560 Static Deploy web console
+Wants=560deploy-api.service
+After=560deploy-api.service
+
+[Service]
+Type=simple
+User=560deploy
+Group=560deploy
+WorkingDirectory=/var/lib/560deploy/web
+Environment=NODE_ENV=production
+Environment=NEXT_TELEMETRY_DISABLED=1
+Environment=HOSTNAME=127.0.0.1
+Environment=PORT=3000
+ExecStart=/bin/sh /opt/560deploy/docker/start-web.sh
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/560deploy/web
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

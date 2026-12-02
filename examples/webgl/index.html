@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>560 WebGL 测试</title>
+<style>
+  :root { color-scheme: dark; font: 18px/1.55 system-ui, sans-serif; }
+  body { margin: 2rem auto; width: min(90vw, 40rem); }
+  canvas { display: block; width: 100%; height: auto; border-radius: .5rem; }
+</style>
+<main>
+  <h1>WebGL 资源加载</h1>
+  <canvas width="640" height="400" aria-label="WebGL 三角形"></canvas>
+  <p id="status" role="status">正在加载几何资源</p>
+</main>
+<script src="./renderer.js" type="module"></script>
+</html>

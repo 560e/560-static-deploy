@@ -1,0 +1,151 @@
+x-service: &service
+  init: true
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "5"
+
+x-app: &app
+  <<: *service
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+
+x-database-url: &database-url "postgresql://deploy:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the deployment environment}@postgres:5432/deploy"
+
+x-app-env: &app-env
+  NODE_ENV: production
+  DATABASE_URL: *database-url
+  REDIS_URL: redis://redis:6379/0
+  PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:?Set PUBLIC_ORIGIN to the console HTTPS origin}
+  STORAGE_DRIVER: ${STORAGE_DRIVER:-local}
+  STORAGE_ROOT: /var/lib/560deploy
+  APP_KEY: ${APP_KEY:?Set APP_KEY to a securely generated 32-byte base64 key}
+  APP_KEY_VERSION: ${APP_KEY_VERSION:-1}
+  APP_PREVIOUS_KEYS: ${APP_PREVIOUS_KEYS:-}
+  S3_ENDPOINT: ${S3_ENDPOINT:-}
+  S3_REGION: ${S3_REGION:-auto}
+  S3_BUCKET: ${S3_BUCKET:-}
+  S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-}
+  S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-}
+
+services:
+  postgres:
+    <<: *service
+    image: postgres:17.10-trixie@sha256:7958605b474b3d264a969cb3a123d6aa00ad1e1fe9da8a69984dabb704d93317
+    environment:
+      POSTGRES_DB: deploy
+      POSTGRES_USER: deploy
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the deployment environment}"
+    networks: [data]
+    volumes:
+      - database:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "deploy", "-d", "deploy"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    <<: *service
+    image: redis:7.4.8-bookworm@sha256:3e0669e42d4fe421c9dea0ba5fbc04d336b80b4f32a6c7d25bee3a1d089288a1
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
+    networks: [data]
+    volumes:
+      - queue:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  migrate:
+    <<: *app
+    restart: "no"
+    image: 560deploy-api:local
+    pull_policy: never
+    command: ["pnpm", "db:deploy"]
+    environment:
+      DATABASE_URL: *database-url
+    networks: [data]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  api:
+    <<: *app
+    image: 560deploy-api:local
+    build:
+      context: .
+      target: api
+    environment:
+      <<: *app-env
+      API_HOST: 0.0.0.0
+      API_PORT: "4000"
+      BOOTSTRAP_EMAIL: ${BOOTSTRAP_EMAIL:-}
+      BOOTSTRAP_PASSWORD: ${BOOTSTRAP_PASSWORD:-}
+    networks: [default, data]
+    volumes:
+      - artifacts:/var/lib/560deploy
+    ports:
+      - "127.0.0.1:4000:4000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4000/api/v1/system/health').then(r=>{ if(!r.ok) process.exitCode=1 }).catch(()=>{process.exitCode=1})"]
+      interval: 15s
+      timeout: 5s
+      retries: 8
+      start_period: 15s
+
+  worker:
+    <<: *app
+    image: 560deploy-worker:local
+    build:
+      context: .
+      target: worker
+    environment:
+      <<: *app-env
+    networks: [default, data]
+    volumes:
+      - artifacts:/var/lib/560deploy
+    stop_grace_period: 2m
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
+  web:
+    <<: *app
+    image: 560deploy-web:local
+    build:
+      context: .
+      target: web
+    networks: [default]
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/').then(r=>{ if(!r.ok) process.exitCode=1 }).catch(()=>{process.exitCode=1})"]
+      interval: 15s
+      timeout: 5s
+      retries: 8
+      start_period: 15s
+
+networks:
+  data:
+    internal: true
+
+volumes:
+  database:
+  queue:
+  artifacts:

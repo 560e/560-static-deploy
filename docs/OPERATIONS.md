@@ -1,0 +1,78 @@
+# 生产部署和运维
+
+560 Static Deploy 自托管控制台、REST API 和发布 Worker。业务站点的公网访问由配置的第三方托管平台提供。首次接入或升级前，使用独立测试工作空间、托管账户和域名完成 [验收样例](../examples/README.md)。
+
+## 环境与机密
+
+使用 Node.js 24.14.0、pnpm 10.13.1、PostgreSQL 17 和 Redis 7.2+。PostgreSQL 保存部署、队列调度和远程对账状态。Redis 使用 AOF 和 `noeviction`，仅在应用所在的私有网络可达。
+
+| 配置 | 说明 |
+| --- | --- |
+| `PUBLIC_ORIGIN` | 控制台对外的 HTTPS Origin，只含协议、主机和可选端口 |
+| `DATABASE_URL`、`REDIS_URL` | API 和 Worker 内网连接。Compose 自动构造，非容器服务需要设置 |
+| `APP_KEY`、`APP_KEY_VERSION`、`APP_PREVIOUS_KEYS` | 32 字节 base64 密钥、当前版本以及需要保留的旧密钥映射 |
+| `BOOTSTRAP_EMAIL`、`BOOTSTRAP_PASSWORD` | 首次启动创建管理员。登录验收后清除引导密码并重建或重启 API |
+| `STORAGE_DRIVER`、`STORAGE_ROOT` | 本地文件模式使用 API 与 Worker 共享的专用数据卷或目录 |
+| `S3_ENDPOINT`、`S3_REGION`、`S3_BUCKET`、`S3_ACCESS_KEY_ID`、`S3_SECRET_ACCESS_KEY` | 私有 R2 或 S3 兼容存储。R2 区域通常为 `auto` |
+
+应用密钥和数据库密码通过机密管理注入。用 `node -e "console.log(require('node:crypto').randomBytes(32).toString('base64'))"` 生成独立的应用密钥并保存到机密存储。Compose 的 `POSTGRES_PASSWORD` 用于连接 URL，使用密码管理器生成的 URL 安全随机字符串，例如 64 位十六进制。限制环境文件的读取权限和 Docker 管理权限。Provider 的实际 Token 通过管理界面的托管账户表单配置。
+
+升级应用密钥时，将新密钥设为当前版本，把旧密钥按版本保留在 `APP_PREVIOUS_KEYS`，并重启 API 和 Worker。以相同配置执行 `pnpm keys:rotate`，凭证和签名密钥会逐批重加密。核对备份仍能使用对应旧密钥恢复后，再从运行环境移除旧密钥。
+
+## Docker Compose
+
+`docker-compose.yml` 提供数据库、Redis、迁移、API、Worker 和 Web。Web 与 API 的宿主机端口仅绑定回环地址。API 与 Worker 共享作业产物存储，Worker 可访问获授权的托管服务。生产由宿主机的 Nginx 提供公网入口。
+
+在机密管理提供的 `/etc/560deploy/compose.env` 中设置 `POSTGRES_PASSWORD`、`PUBLIC_ORIGIN`、`APP_KEY` 和首次登录所需变量。按需选择 `STORAGE_DRIVER=s3` 并配置存储变量。项目目录执行以下命令。
+
+```bash
+docker compose --env-file /etc/560deploy/compose.env config --quiet
+docker compose --env-file /etc/560deploy/compose.env up --build --detach --wait
+docker compose --env-file /etc/560deploy/compose.env ps
+curl --fail --silent --show-error http://127.0.0.1:4000/api/v1/system/health
+curl --fail --silent --show-error http://127.0.0.1:3000/ --output /dev/null
+```
+
+数据库就绪后迁移容器执行一次 `prisma migrate deploy`。API 和 Worker 等待数据库迁移成功和 Redis 可用，Web 等待 API 健康。 `migrate` 正常完成后显示退出码 0。健康检查响应中 `database`、`redis` 和 `worker` 为 `true` 表示数据库、Redis 和 Worker 心跳可用。发布目标的真实可访问性由托管平台和 HTTPS 探针确认。 [Compose 服务依赖](https://docs.docker.com/compose/how-tos/startup-order/)
+
+升级前保留一致性备份，检查迁移和运行镜像，再在维护窗口执行上述构建及启动命令。观察 API 健康和 Worker 心跳，查询升级前的未完成作业，再运行一条授权测试发布。回滚应用版本前确认数据库 schema 与历史应用版本兼容。
+
+## Debian 13 非容器安装
+
+1. 在 Debian 13 配置 PostgreSQL 17、Redis 与 Nginx。数据库和 Redis 监听回环地址或专用网络。为 PostgreSQL 建立独立角色和数据库，为 Redis 启用 AOF 和 `maxmemory-policy noeviction`。
+2. 将经校验的 Node.js 24.14.0 安装到 `/opt/560deploy-node`，将仓库部署到 `/opt/560deploy`。由管理员运行 `/opt/560deploy-node/bin/corepack enable`，设置 `COREPACK_HOME=/opt/560deploy-corepack` 并执行 `corepack install --global pnpm@10.13.1`。保持 Corepack 缓存可由服务账户读取。
+3. 建立无登录权限的 `560deploy` 系统用户和同名组。将 `/var/lib/560deploy` 设为该用户拥有的运行目录，权限 `0700`。准备 root 拥有、权限 `0600` 的 `/etc/560deploy/common.env`。设置 `NODE_ENV=production`、数据库/Redis 连接、HTTPS Origin、`API_HOST=127.0.0.1`、`API_PORT=4000`、存储和应用密钥。首次管理员凭证单独置于 `/etc/560deploy/bootstrap.env`。
+4. 在应用目录使用构建用户运行 `pnpm install --frozen-lockfile`、`pnpm db:generate` 和 `API_ORIGIN=http://127.0.0.1:4000 pnpm --filter @560/web build`。启用前确保服务用户可读应用文件和依赖。
+5. 将 Next 独立产物和静态文件复制到 Web 运行目录，授予服务账户访问和写入缓存的权限。以下命令在仓库根目录运行。
+
+```bash
+standalone=apps/web/.next/standalone
+web_runtime=/var/lib/560deploy/web
+app_path=.
+if test -f "$standalone/apps/web/server.js"; then app_path=apps/web; fi
+sudo install -d -m 0700 -o 560deploy -g 560deploy "$web_runtime"
+sudo cp -a "$standalone/." "$web_runtime/"
+sudo install -d "$web_runtime/$app_path/.next"
+sudo cp -a apps/web/.next/static "$web_runtime/$app_path/.next/"
+if test -d apps/web/public; then sudo cp -a apps/web/public "$web_runtime/$app_path/"; fi
+sudo chown -R 560deploy:560deploy "$web_runtime"
+```
+
+6. 安装仓库 `docker/systemd/` 的单元文件到 `/etc/systemd/system/`，运行 `systemctl daemon-reload`，启用并启动 `560deploy-api`、`560deploy-worker` 和 `560deploy-web`。 `560deploy-migrate` 由 API 和 Worker 依赖启动。复用上文的回环健康检查。
+
+升级时停止相应服务，安装新构建，显式重启 `560deploy-migrate` 后启动 API、Worker 和 Web。通过 `journalctl -u 560deploy-worker -n 100` 查看日志，按磁盘容量配置 journald 保留时长。
+
+## Nginx 与 HTTPS
+
+用已授权并签发证书的域名填写 [站点配置](../docker/nginx/560deploy.conf)，替换主机名和证书路径，使其与 `PUBLIC_ORIGIN` 一致。启用站点前执行 `nginx -t`，随后重载 Nginx。连接测试用浏览器登录真实 HTTPS Origin，确认 API 与 Web 同源、SSE 持续接收日志和认证 Cookie 带 Secure 属性。代理保留 256 MiB 的上传上限，登录和 API 分别限速。
+
+## 备份、恢复和故障处理
+
+- 写入一致性备份前暂停 API 与 Worker，等待正在执行的任务记录状态。用 PostgreSQL `pg_dump -Fc` 导出数据库，给本地存储卷制作文件备份，或为私有 R2 启用相应的保留与独立备份策略。应用密钥按版本独立加密备份。记录数据库快照时间和产物备份对象清单。
+- 恢复演练使用隔离的数据库、存储和凭证。先恢复数据库、对应的对象键和密钥，然后应用迁移。启动控制台并用一条旧版本的原件哈希验证恢复。启动 Worker 前检查遗留队列并确认环境对应的远程账户，避免演练触及正式目标。
+- Redis 重启后检查数据库待入队记录和 Worker 心跳。对处于 `UNKNOWN` 的发布以远程项目、版本、部署 ID 或关联标记对账。恢复验证应记录前后状态、实际 HTTP 结果和服务商返回证据。
+- 定期检查数据库容量、Redis 延迟、积压任务量、存储空间和 Worker 错误率。Compose 默认保留 5 个最多 10 MiB 的日志分片。运维日志和事故记录仅保存脱敏信息。
+- 外接通知可订阅已验证的 `deployment.success` 事件，接收端按投递 ID 去重并验证签名。 [Webhook 接入](DEVELOPERS.md#webhook)
+- 内容举报处理先核对项目归属、发布目标和实际 URL，保存相关审计及产物版本。暂停发布权限，按账户授权联系服务商或执行已确认的下架操作，复查原 URL 和关联域名。
+
+Docker 和 Debian 13 运行、证书更新、备份还原与真实第三方写入需在相应的验收环境记录执行结果。

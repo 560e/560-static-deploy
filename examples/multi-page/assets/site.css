@@ -1,0 +1,16 @@
+:root {
+  color: #25243a;
+  background: #f5f3ff;
+  font: 18px/1.6 system-ui, sans-serif;
+}
+
+main {
+  margin: clamp(3rem, 12vw, 8rem) auto;
+  width: min(36rem, 90vw);
+  padding-top: 1rem;
+  border-top: 3px solid #634ac1;
+}
+
+a {
+  color: #483394;
+}

@@ -18,3 +18,7 @@
 | `wrangler@4.170.0` | npm 包元数据 `MIT OR Apache-2.0`，参考 [Cloudflare Workers SDK](https://github.com/cloudflare/workers-sdk) | 固定版本的官方 CLI，阶段 1/2 接入 |
 
 首次形成产品锁文件时生成直接与传递依赖清单。商业交付与镜像分发前按锁文件和镜像实际内容核对许可证，将适用的许可证正文、版权声明与 NOTICE 一并纳入分发物。参考源码后续若需复制，先记录逐文件来源、提交、许可和改动，再按其许可处理。服务商 SaaS 条款、配额与共享账户授权单独核对。
+
+## 实现后的依赖核对
+
+当前源码通过工作区锁文件引入第三方包，示例的 React 和 Three.js 构建产物按需在本机生成。运行 `pnpm licenses list --prod` 检查实际解析的生产依赖，并在制作分发镜像时保留对应版权、许可证和 NOTICE。MCP SDK、React、Three.js 的 npm 包声明为 MIT。Windows 测试使用的参考仓库及临时技术验证目录不属于产品代码。
