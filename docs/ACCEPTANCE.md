@@ -94,6 +94,7 @@ Workers V1 浏览器交互和回滚待复测。EdgeOne、R2、域名、Docker �
 ## VitePress 与 VuePress 发布预设验收
 
 - 两份工作流通过 actionlint 及生成器测试。独立本地 Git 仓库验证首次发布、更新与删除旧文件、重复运行、源码已变更和产物分支冲突。验证了 npm 与固定版本 pnpm 的识别。
+- 在 Node.js 24.14.0 执行两个预设的构建命令并检查生成的首页。测试项目使用 VitePress 1.6.4 和 VuePress 2.0.0-rc.33。VuePress 样例使用官方 Webpack 打包器，Vite 打包器样例在本地 Windows 的 SSR 阶段遇到 `@internal/routes` 错误。为绕过 npm 注册表缺少的传递依赖，两个测试项目固定了可获取的 Babel 版本。
 - 浏览器测试覆盖新建项目、预设、下载工作流、自动同步配置及失败重试。GitHub Actions 云端执行及测试站点公网 HTTPS 待使用实际仓库和托管目标验收。
 
 ## 腾讯云 CloudBase 外部后端验收
@@ -101,3 +102,4 @@ Workers V1 浏览器交互和回滚待复测。EdgeOne、R2、域名、Docker �
 - 隔离 PostgreSQL 迁移和 HTTP 接口验证通过，覆盖地址清空。浏览器验证从新建项目保存两套地址，以及在现有项目分别测试和更新地址。并发修改任一环境时会保留另一环境的地址和最近测试结果。
 - 模拟身份校验、跨工作空间访问、DNS 超时及 `204`、`401`、`403` 和其他 HTTP 响应均有自动化覆盖。实际 HTTPS HEAD 请求对 CloudBase 官方文档返回 `200`。业务 API 连通性待使用项目自己的 CloudBase 地址验收。
 - 165 项 Vitest 测试、40 项 Edge 浏览器测试、类型检查和 ESLint 均通过。
+- 更新 `127.0.0.1:3000` 前对本地验收数据库应用增量迁移，Web 生产构建成功。登录后在 390 像素下检查两个文档预设和 CloudBase 两套配置，现有项目的后端读取接口返回 `200`。
