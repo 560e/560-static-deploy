@@ -16,6 +16,7 @@ import { Accounts, Developer, Settings, Team } from "./admin";
 import { Button } from "./button";
 import { BatchDetail, Deployments, ReleaseDetail } from "./deployments";
 import { Dashboard, ProjectDetail, Projects } from "./projects";
+import { PlatformOperations } from "./platform-operations";
 import { ReleaseWizard } from "./release-wizard";
 import { SiteCopyright, SiteSettingsPanel } from "./site-settings";
 import { Brand, Empty, Field, Loading, Problem } from "./ui";
@@ -30,7 +31,8 @@ const navigation = [
   { heading: "管理", links: [
     { href: "/team", label: "成员", icon: UsersRound },
     { href: "/developer", label: "开发者", icon: KeyRound },
-    { href: "/settings", label: "系统设置", icon: Settings2 }
+    { href: "/settings", label: "系统设置", icon: Settings2 },
+    { href: "/platform", label: "平台管理", icon: UsersRound }
   ] }
 ];
 
@@ -167,6 +169,7 @@ export function Workbench({ initialSiteSettings }: { initialSiteSettings: SiteSe
     case "team": screen = <Team workspace={workspace} />; break;
     case "developer": screen = <Developer workspace={workspace} />; break;
     case "settings": screen = <Settings workspace={workspace} theme={theme} onTheme={pickTheme} siteSettings={siteSettingsPanel} />; break;
+    case "platform": screen = session.user.globalAdmin ? <PlatformOperations /> : <Empty title="需要平台管理员权限" />; break;
     default: screen = <Empty title="页面不存在" action={<Link className="button secondary" href="/">返回概览</Link>} />;
   }
 
@@ -188,6 +191,7 @@ export function Workbench({ initialSiteSettings }: { initialSiteSettings: SiteSe
       </label>
       <nav className="navigation" aria-label="主导航">{navigation.map(group => <div className="nav-group" key={group.heading}>
         <span>{group.heading}</span>{group.links.map(item => {
+          if (item.href === "/platform" && !session.user.globalAdmin) return null;
           const selected = item.href === "/" ? pathname === "/" : pathname === item.href || pathname.startsWith(item.href + "/");
           return <Link key={item.href} href={item.href} aria-current={selected ? "page" : undefined} className={"nav-item" + (selected ? " selected" : "")} onClick={() => setMenuOpen(false)}><item.icon size={18} strokeWidth={1.8} />{item.label}</Link>;
         })}

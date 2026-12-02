@@ -43,6 +43,16 @@ DNS_MANAGED_ZONES='[{"id":"cf-sites","workspaceId":"00000000-0000-4000-8000-0000
 
 「立即同步」按当前 Git 引用读取提交和产物，并在项目中生成版本及发布记录。开启自动同步后平台约每 5 分钟检查一次提交，未变化的版本会跳过。正式发布需在保存时输入项目标识确认。托管结果和 HTTPS 检查在发布记录查看。
 
+## GitHub 仓库存档
+
+工作空间管理员在项目详情的「GitHub → 归档到 GitHub」选定已保存的版本、个人或组织所有者及仓库名称，即可创建仓库并提交静态文件。默认为私有。选择公开时输入完整的 `所有者/仓库` 确认可见性。后续版本可提交到已关联仓库并保留 Git 历史。结果待确认时，使用同一仓库和版本重试，以远程提交核对结果。
+
+使用能够创建目标仓库、写入 `Contents` 的 GitHub 令牌。fine-grained token 的仓库范围需要覆盖新仓库。令牌只用于这次操作。API 服务需要安装 Git 2.47 或更新版本，并可访问 `api.github.com` 和 `github.com`。Compose 的 API 镜像已包含 Git。 [GitHub 仓库 API](https://docs.github.com/en/rest/repos/repos) · [细粒度 Token 权限](https://docs.github.com/en/rest/authentication/permissions-required-for-fine-grained-personal-access-tokens)
+
+## 跨平台迁移
+
+在项目的「迁移」中选择已验证的旧站和新的托管账户。平台用同一不可变版本创建新目标发布，并显示旧站和新站的地址与记录。等待新站通过 HTTPS 校验后，可确认迁移完成。若使用正式域名，先在「域名」中完成单独授权的绑定与解析操作，重新核验新目标 DNS 和 HTTPS，再填入确认域名。旧站部署保留，后续停用或解绑单独确认。
+
 ## Docker Compose
 
 `docker-compose.yml` 提供数据库、Redis、迁移、API、Worker 和 Web。Web 与 API 的宿主机端口仅绑定回环地址。API 与 Worker 共享作业产物存储，Worker 可访问获授权的托管服务。生产由宿主机的 Nginx 提供公网入口。
@@ -63,7 +73,7 @@ curl --fail --silent --show-error http://127.0.0.1:3000/ --output /dev/null
 
 ## Debian 13 非容器安装
 
-1. 在 Debian 13 配置 PostgreSQL 17、Redis 与 Nginx。数据库和 Redis 监听回环地址或专用网络。为 PostgreSQL 建立独立角色和数据库，为 Redis 启用 AOF 和 `maxmemory-policy noeviction`。
+1. 在 Debian 13 配置 PostgreSQL 17、Redis 与 Nginx，并安装 Git 供仓库存档使用。数据库和 Redis 监听回环地址或专用网络。为 PostgreSQL 建立独立角色和数据库，为 Redis 启用 AOF 和 `maxmemory-policy noeviction`。
 2. 将经校验的 Node.js 24.14.0 安装到 `/opt/560deploy-node`，将仓库部署到 `/opt/560deploy`。由管理员运行 `/opt/560deploy-node/bin/corepack enable`，设置 `COREPACK_HOME=/opt/560deploy-corepack` 并执行 `corepack install --global pnpm@10.13.1`。保持 Corepack 缓存可由服务账户读取。
 3. 建立无登录权限的 `560deploy` 系统用户和同名组。将 `/var/lib/560deploy` 设为该用户拥有的运行目录，权限 `0700`。准备 root 拥有、权限 `0600` 的 `/etc/560deploy/common.env`。设置 `NODE_ENV=production`、数据库/Redis 连接、HTTPS Origin、`API_HOST=127.0.0.1`、`API_PORT=4000`、存储和应用密钥。首次管理员凭证单独置于 `/etc/560deploy/bootstrap.env`。
 4. 在应用目录使用构建用户运行 `pnpm install --frozen-lockfile`、`pnpm db:generate` 和 `API_ORIGIN=http://127.0.0.1:4000 pnpm --filter @560/web build`。启用前确保服务用户可读应用文件和依赖。

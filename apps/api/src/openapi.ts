@@ -3,6 +3,10 @@ import { z } from 'zod';
 import { limits } from '@560/validation';
 import { providerAccountCreateRequest, providerAccountUpdateRequest } from './project-accounts.controller.ts';
 import { githubSourceInput } from './github-source.ts';
+import { githubArchiveInput } from './github-archive.ts';
+import { migrationConfirmation, migrationInput } from './project-migrations.controller.ts';
+import { platformUserUpdate } from './platform-operations.controller.ts';
+import { providerRecommendationInput, quotaRequest } from './provider-quota.ts';
 
 type OpenApiSchema = NonNullable<NonNullable<OpenAPIObject['components']>['schemas']>[string];
 
@@ -13,6 +17,7 @@ const bodySchemas: { method: 'post' | 'patch' | 'put'; path: string; schema: z.Z
   { method: 'post', path: '/projects', schema: z.object({
     name: z.string().min(1).max(120), slug: z.string().min(1).max(49), description: z.string().optional(), routing: routing.optional(),
     tags: z.array(z.string()).optional(), categoryId: id.nullable().optional(),
+    projectType: z.string().min(1).max(60).optional(), coverUrl: z.string().max(2048).nullable().optional(),
   }) },
   { method: 'post', path: '/uploads', schema: z.object({
     filename: z.string().min(1).max(180), size: z.number().int().positive().max(limits.upload),
@@ -26,8 +31,14 @@ const bodySchemas: { method: 'post' | 'patch' | 'put'; path: string; schema: z.Z
     versionId: id, targetIds: z.array(id).min(1).max(20), mode: z.enum(['PRODUCTION', 'PREVIEW']).optional(),
   }) },
   { method: 'put', path: '/projects/{id}/github-source', schema: githubSourceInput },
+  { method: 'post', path: '/projects/{id}/github-archive', schema: githubArchiveInput },
+  { method: 'post', path: '/projects/{id}/migrations', schema: migrationInput },
+  { method: 'post', path: '/projects/{id}/migrations/{migrationId}/complete', schema: migrationConfirmation },
+  { method: 'patch', path: '/platform/users/{id}', schema: platformUserUpdate },
   { method: 'post', path: '/provider-accounts', schema: providerAccountCreateRequest },
   { method: 'patch', path: '/provider-accounts/{id}', schema: providerAccountUpdateRequest },
+  { method: 'patch', path: '/provider-accounts/{id}/quota', schema: quotaRequest },
+  { method: 'post', path: '/providers/recommend', schema: providerRecommendationInput },
   { method: 'post', path: '/provider-accounts/{id}/usage/refresh', schema: z.object({ force: z.boolean().optional() }) },
   { method: 'post', path: '/targets/{id}/domains', schema: z.object({
     hostname: z.string(), zoneId: z.string().optional(), dnsZoneId: z.string().optional(), confirmHostname: z.string().optional(),

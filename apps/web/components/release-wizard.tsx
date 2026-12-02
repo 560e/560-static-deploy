@@ -5,7 +5,8 @@ import { useRouter } from "next/navigation";
 import { ArrowLeft, ArrowRight, Check, CheckCircle2, Folder, Globe2, Rocket, UploadCloud } from "lucide-react";
 import { type FormEvent, useCallback, useRef, useState } from "react";
 import { api, createVersion, errorText, items, uploadAsset, type UploadCheckpoint, useResource } from "../lib/api";
-import { canWrite, providerNames, type Account, type Batch, type Project, type Routing, type Target, type Version, type Workspace } from "../lib/models";
+import { canWrite, providerNames, type Account, type Batch, type Project, type Provider, type Routing, type Target, type Version, type Workspace } from "../lib/models";
+import { ProviderRecommendations } from "./provider-recommendations";
 import { Empty, Field, Go, Header, Loading, Problem, ProviderMark, SectionHead, Status, UploadPicker } from "./ui";
 
 type Progress = {
@@ -22,9 +23,10 @@ export function ReleaseWizard({ workspace, projectId, versionId }: { workspace: 
   const router = useRouter();
   const id = workspace.id;
   const load = useCallback(async (signal: AbortSignal) => {
-    const [projects, accounts] = await Promise.all([items<Project>("/projects", id, signal), items<Account>("/provider-accounts", id, signal)]);
+    const [projects, accounts, providers] = await Promise.all([items<Project>("/projects", id, signal),
+      items<Account>("/provider-accounts", id, signal), items<Provider>("/providers", id, signal)]);
     const project = projectId ? await api<Project>("/projects/" + encodeURIComponent(projectId), id, { signal }) : undefined;
-    return { projects: projects.filter(value => !value.archivedAt), accounts: accounts.filter(account => account.enabled !== false), project };
+    return { projects: projects.filter(value => !value.archivedAt), accounts: accounts.filter(account => account.enabled !== false), project, providers };
   }, [id, projectId]);
   const { data, error, loading, reload } = useResource(["release-wizard", id, projectId ?? ""], load);
   const [step, setStep] = useState(projectId ? 1 : 0);
@@ -38,12 +40,20 @@ export function ReleaseWizard({ workspace, projectId, versionId }: { workspace: 
   const [message, setMessage] = useState("");
   const [version, setVersion] = useState(versionId ?? "");
   const [selected, setSelected] = useState<string[]>([]);
+  const [mode, setMode] = useState<"PRODUCTION" | "PREVIEW">("PRODUCTION");
   const [failure, setFailure] = useState("");
   const [busy, setBusy] = useState("");
   const progress = useRef<Progress>({ upload: {}, targets: new Map() });
   const existing = data?.project ?? data?.projects.find(project => project.id === choice);
   const loadVersions = useCallback((signal: AbortSignal) => existing ? items<Version>("/projects/" + existing.id + "/versions", id, signal) : Promise.resolve([]), [existing, id]);
   const available = useResource(["release-versions", id, existing?.id ?? ""], loadVersions);
+  const loadTargets = useCallback((signal: AbortSignal) => existing ? items<Target>("/projects/" + existing.id + "/targets", id, signal) : Promise.resolve([]), [existing, id]);
+  const knownTargets = useResource(["release-targets", id, existing?.id ?? ""], loadTargets);
+  const modeAccounts = data?.accounts.filter(account => mode === "PRODUCTION" || (
+    data.providers.some(provider => provider.id === account.provider && provider.available && provider.capabilities?.preview === true) &&
+    ((account.provider !== "cloudflare-workers" && account.provider !== "tencent-edgeone") ||
+      knownTargets.data?.some(target => target.accountId === account.id && target.remoteState === "ACTIVE" && !!target.remoteProjectId))
+  )) ?? [];
   const frozen = Boolean(progress.current.requestKey);
 
   function pickProject(value: string) { setChoice(value); setVersion(""); }
@@ -59,7 +69,9 @@ export function ReleaseWizard({ workspace, projectId, versionId }: { workspace: 
     setFailure("");
     if (step < 2) { setStep(step + 1); return; }
     if (busy) return;
-    if (!selected.length) { setFailure("请至少选择一个托管账户。"); return; }
+    if (!selected.length || selected.some(accountId => !modeAccounts.some(account => account.id === accountId))) {
+      setFailure("请选择支持当前发布模式的托管账户。"); return;
+    }
     const current = progress.current;
     try {
       setBusy("创建项目");
@@ -90,7 +102,7 @@ export function ReleaseWizard({ workspace, projectId, versionId }: { workspace: 
       current.requestKey ??= crypto.randomUUID();
       const batch = await api<Batch>(path + "/deployments", id, {
         headers: { "Idempotency-Key": current.requestKey },
-        body: { versionId: current.version.id, targetIds: selected.map(accountId => current.targets.get(accountId)!.id) }
+        body: { versionId: current.version.id, targetIds: selected.map(accountId => current.targets.get(accountId)!.id), mode }
       });
       router.push(batch.deployments.length === 1 ? "/deployments/" + batch.deployments[0].id : "/deployments/batch/" + batch.id);
     } catch (failure) {
@@ -132,11 +144,20 @@ export function ReleaseWizard({ workspace, projectId, versionId }: { workspace: 
             {version && available.loading && <Loading label="正在加载版本" />}
           </div>}
           {step === 2 && <>
-            <p className="muted">发布到你选择的托管账户。每个目标的发布与 HTTPS 检查结果独立显示。</p>
-            {data.accounts.length ? <div className="check-list">{data.accounts.map(account => <label className={"check-card" + (selected.includes(account.id) ? " checked" : "")} key={account.id}>
+            <Field label="发布模式" help={mode === "PREVIEW" ? "预览使用单独的访问地址。部分平台要求目标已完成首次正式发布。" : "每个目标分别验证正式地址和 HTTPS。"}>
+              <select value={mode} disabled={Boolean(busy) || frozen} onChange={event => {
+                setMode(event.target.value === "PREVIEW" ? "PREVIEW" : "PRODUCTION"); setSelected([]); setFailure("");
+              }}><option value="PRODUCTION">正式发布</option><option value="PREVIEW">预览发布</option></select>
+            </Field>
+            {mode === "PREVIEW" && <Problem message={knownTargets.error} retry={knownTargets.reload} />}
+            {version && modeAccounts.length > 0 && <ProviderRecommendations key={version + ":" + mode} workspaceId={id} versionId={version}
+              accounts={modeAccounts} mode={mode} disabled={Boolean(busy) || frozen}
+              choose={accountId => setSelected(previous => [...new Set([...previous, accountId])])} />}
+            {modeAccounts.length ? <div className="check-list">{modeAccounts.map(account => <label className={"check-card" + (selected.includes(account.id) ? " checked" : "")} key={account.id}>
               <input aria-label={account.name} type="checkbox" checked={selected.includes(account.id)} onChange={event => setSelected(previous => event.target.checked ? [...previous, account.id] : previous.filter(value => value !== account.id))} disabled={Boolean(busy) || frozen} />
               <ProviderMark provider={account.provider} /><span><strong>{account.name}</strong><small>{providerNames[account.provider] ?? account.provider}</small></span><Status value={account.connection ?? account.status} />
-            </label>)}</div> : <Empty title="暂无托管账户" description="连接一个账户后即可选择发布目标。" action={<Go href="/accounts">管理托管账户</Go>} icon={Globe2} />}
+            </label>)}</div> : mode === "PREVIEW" && knownTargets.loading ? <Loading label="正在加载可用预览目标" /> :
+              <Empty title={mode === "PREVIEW" ? "暂无可用预览目标" : "暂无托管账户"} action={<Go href="/accounts">管理托管账户</Go>} icon={Globe2} />}
           </>}
           <Problem message={failure} />
           {busy && <Loading label={busy} />}

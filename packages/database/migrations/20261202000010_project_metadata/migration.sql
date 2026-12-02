@@ -1,0 +1,3 @@
+ALTER TABLE "projects"
+ADD COLUMN "projectType" VARCHAR(60) NOT NULL DEFAULT '静态站点',
+ADD COLUMN "coverUrl" VARCHAR(2048);

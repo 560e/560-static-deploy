@@ -4,14 +4,29 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { getProvider, providerCatalog, providerCredentials, ProviderError } from '@560/deployments';
 import { Prisma } from '@560/database';
-import { credentialContext, maskedToken } from '@560/security';
+import { credentialContext, maskedToken, publicUrl } from '@560/security';
 import { ApiContext, APP, type Identity } from './context.ts';
 import { ApiError, missing, name, page, pageQuery, paginated, parse, routing, slug, uuid } from './common.ts';
-import { accountsUsage, usageAccountSelect, usageMaxAgeMs } from './provider-usage.ts';
+import { accountsUsage, latestQuotaSnapshots, usageAccountSelect, usageMaxAgeMs } from './provider-usage.ts';
+import { adminUsageMetric, providerRecommendationInput, quotaReadings, quotaRequest, recommendAccounts } from './provider-quota.ts';
+
+const projectType = z.string().trim().min(1).max(60);
+const projectCover = z.string().trim().max(2048).transform((value, ctx) => {
+  if (!value) return null;
+  try {
+    const url = publicUrl(value);
+    const hostname = url.hostname.replace(/\.$/, '');
+    if (url.href.length <= 2048 && hostname.includes('.') &&
+      !/\.(localhost|local|internal|lan|home\.arpa)$/i.test(hostname)) return url.href;
+  } catch { /* Invalid URLs are reported as a field validation error. */ }
+  ctx.addIssue({ code: 'custom', message: '封面图片需要公网 HTTPS 地址' });
+  return z.NEVER;
+}).nullable().optional();
 
 const projectInput = z.object({
   name, slug, routing: routing.default('STATIC'), description: z.string().max(5000).default(''),
   tags: z.array(z.string().trim().min(1).max(40)).max(20).default([]), categoryId: uuid.nullable().optional(),
+  projectType: projectType.default('静态站点'), coverUrl: projectCover,
 });
 const token = z.string().trim().min(8).max(4096).regex(/^[\u0021-\u007e]+$/);
 const cloudflareAccountId = z.string().regex(/^[a-fA-F0-9]{32}$/).toLowerCase().describe('Cloudflare Account ID');
@@ -109,7 +124,11 @@ export class ProjectAccountsController {
   async updateProject(@Req() request: Request, @Param('id') id: string, @Body() body: unknown) {
     const actor = await this.ctx.identity(request, 'projects:write');
     await projectIn(this.ctx, actor, id);
-    const { archived, favorite, ...data } = parse(z.object({ name: name.optional(), slug: slug.optional(), routing: routing.optional(), description: z.string().max(5000).optional(), tags: z.array(z.string().trim().min(1).max(40)).max(20).optional(), categoryId: uuid.nullable().optional(), archived: z.boolean().optional(), favorite: z.boolean().optional() }), body);
+    const { archived, favorite, ...data } = parse(z.object({
+      name: name.optional(), slug: slug.optional(), routing: routing.optional(), description: z.string().max(5000).optional(),
+      tags: z.array(z.string().trim().min(1).max(40)).max(20).optional(), categoryId: uuid.nullable().optional(),
+      projectType: projectType.optional(), coverUrl: projectCover, archived: z.boolean().optional(), favorite: z.boolean().optional(),
+    }), body);
     if (data.categoryId && !await this.ctx.db.projectCategory.findFirst({ where: { id: data.categoryId, workspaceId: actor.workspaceId } })) throw missing();
     return this.ctx.db.$transaction(async tx => {
       const project = await tx.project.update({ where: { id, deletedAt: null }, data: { ...data, ...(archived !== undefined ? { archivedAt: archived ? new Date() : null } : {}) } });
@@ -129,6 +148,7 @@ export class ProjectAccountsController {
       const project = await tx.project.create({ data: {
         workspaceId: actor.workspaceId, creatorId: actor.user.id, name: input.name, slug: input.slug,
         description: source.description, routing: source.routing, tags: source.tags, categoryId: source.categoryId,
+        projectType: source.projectType, coverUrl: source.coverUrl,
       } });
       if (input.includeVersions) {
         const rows = await tx.projectVersion.findMany({
@@ -185,32 +205,32 @@ export class ProjectAccountsController {
   @Post('providers/recommend')
   async recommend(@Req() request: Request, @Body() body: unknown) {
     const actor = await this.ctx.identity(request, 'accounts:read');
-    const data = parse(z.object({
-      size: z.number().int().nonnegative(), fileCount: z.number().int().positive(),
-      maxFileSize: z.number().int().nonnegative().optional(), region: z.string().max(30).optional(),
-    }), body);
+    const data = parse(providerRecommendationInput, body);
     const accounts = await this.ctx.db.providerAccount.findMany({
-      where: { workspaceId: actor.workspaceId, enabled: true, deletedAt: null, connection: 'CONNECTED' },
-      select: {
-        ...accountPublic, quotaSnapshots: {
-          where: { metric: { in: ['max-file-bytes', 'max-files', 'project-usage'] }, OR: [
-            { source: 'ADMIN_CONFIG' }, { source: 'PROVIDER_API', metric: 'project-usage' },
-          ] },
-          orderBy: [{ observedAt: 'desc' }, { id: 'desc' }], distinct: ['metric', 'source'],
-        },
-      },
+      where: { workspaceId: actor.workspaceId, enabled: true, deletedAt: null, connection: 'CONNECTED', credential: { isNot: null } },
+      select: accountPublic,
     });
-    const items = accounts.filter(account => {
-      const file = account.quotaSnapshots.find(entry => entry.metric === 'max-file-bytes');
-      const count = account.quotaSnapshots.find(entry => entry.metric === 'max-files');
-      const limit = account.quotaSnapshots.find(entry => entry.metric === 'project-usage' && entry.source === 'ADMIN_CONFIG')?.limit;
-      const used = account.quotaSnapshots.find(entry => entry.metric === 'project-usage' && entry.source === 'PROVIDER_API')?.used;
-      return !(file?.limit != null && data.maxFileSize != null && data.maxFileSize > file.limit) &&
-        !(count?.limit != null && data.fileCount > count.limit) &&
-        !(limit != null && used != null && used >= limit);
-    });
-    if (data.region) items.sort((a, b) => Number(b.region === data.region || b.area === data.region) - Number(a.region === data.region || a.area === data.region));
-    return { items, cost: 'UNKNOWN' };
+    if (!accounts.length) return { items: [], excluded: [], cost: 'UNKNOWN' };
+    const accountIds = accounts.map(account => account.id);
+    const ids = Prisma.join(accountIds.map(accountId => Prisma.sql`CAST(${accountId} AS uuid)`));
+    const [snapshots, attempts] = await Promise.all([
+      latestQuotaSnapshots(this.ctx, actor.workspaceId, accountIds),
+      this.ctx.db.$queryRaw<{ accountId: string; succeeded: number; failed: number }[]>(Prisma.sql`
+        SELECT t."accountId", COUNT(*) FILTER (WHERE d.status = 'SUCCESS')::integer AS succeeded,
+          COUNT(*) FILTER (WHERE d.status = 'FAILED')::integer AS failed
+        FROM deployments d JOIN deployment_targets t ON t.id = d."targetId" AND t."workspaceId" = d."workspaceId"
+        WHERE d."workspaceId" = CAST(${actor.workspaceId} AS uuid) AND t."accountId" IN (${ids})
+          AND d."finishedAt" IS NOT NULL AND d.status IN ('SUCCESS', 'FAILED')
+          ${data.mode ? Prisma.sql`AND d.mode = CAST(${data.mode} AS "DeploymentMode")` : Prisma.empty}
+        GROUP BY t."accountId"`),
+    ]);
+    const evidence = new Map(accounts.map(account => [account.id, quotaReadings(snapshots.filter(row => row.accountId === account.id))]));
+    const legacyMetrics = new Set(['max-file-bytes', 'max-files', 'project-usage', 'artifact-bytes']);
+    const enriched = accounts.map(account => ({
+      ...account, quotaSnapshots: snapshots.filter(row => row.accountId === account.id && legacyMetrics.has(row.metric) &&
+        (row.source === 'ADMIN_CONFIG' || row.source === 'PROVIDER_API')),
+    }));
+    return recommendAccounts(enriched, evidence, new Map(attempts.map(row => [row.accountId, row])), providerCatalog(), data);
   }
 
   @Get('provider-accounts')
@@ -502,25 +522,43 @@ export class ProjectAccountsController {
   @Patch('provider-accounts/:id/quota')
   async configureQuota(@Req() request: Request, @Param('id') id: string, @Body() body: unknown) {
     const actor = await this.ctx.identity(request, 'accounts:write');
-    await accountIn(this.ctx, actor, id);
-    const input = parse(z.object({
-      metric: z.enum(['project-usage', 'max-files', 'max-file-bytes', 'artifact-bytes']),
-      limit: z.number().int().positive().max(2147483647),
-    }), body);
-    const result = await this.ctx.db.providerQuotaSnapshot.create({
-      data: { ...input, accountId: id, source: 'ADMIN_CONFIG' },
+    const input = parse(quotaRequest, body);
+    parse(uuid, id);
+    const measuredMetric = adminUsageMetric(input.metric);
+    return this.ctx.db.$transaction(async tx => {
+      await tx.$queryRaw(Prisma.sql`SELECT id FROM provider_accounts WHERE id = CAST(${id} AS uuid)
+        AND "workspaceId" = CAST(${actor.workspaceId} AS uuid) AND "deletedAt" IS NULL FOR UPDATE`);
+      const account = await tx.providerAccount.findFirst({
+        where: { id, workspaceId: actor.workspaceId, deletedAt: null }, select: { sourceAccountId: true },
+      });
+      if (!account) throw missing();
+      if (account.sourceAccountId && input.used != null) {
+        throw new ApiError(409, 'SHARED_ACCOUNT', '共享账户不能录入账户级使用量');
+      }
+      const now = new Date();
+      const source = 'ADMIN_CONFIG';
+      const data: Prisma.ProviderQuotaSnapshotCreateManyInput[] = [];
+      if (input.limit !== undefined) data.push({ accountId: id, metric: input.metric, source, limit: input.limit, observedAt: now });
+      if (input.used !== undefined) data.push({
+        accountId: id, metric: measuredMetric, source, used: input.used, observedAt: input.observedAt ? new Date(input.observedAt) : now,
+      });
+      await tx.providerQuotaSnapshot.createMany({ data });
+      const [ceiling, observation] = await Promise.all([input.metric, measuredMetric].map(metric =>
+        tx.providerQuotaSnapshot.findFirst({ where: { accountId: id, metric, source }, orderBy: [{ observedAt: 'desc' }, { id: 'desc' }] })));
+      const result = quotaReadings([ceiling, observation].filter(row => row != null))
+        .find(row => row.metric === input.metric && row.source === source);
+      await this.ctx.audit(actor, request, 'account.quota-update', id, tx);
+      return { ...result, accountId: id, observedAt: result?.observedAt ?? result?.limitObservedAt ?? now };
     });
-    await this.ctx.audit(actor, request, 'account.quota-update', id);
-    return result;
   }
 
   @Get('provider-accounts/:id/quota')
   async quota(@Req() request: Request, @Param('id') id: string) {
     const actor = await this.ctx.identity(request, 'accounts:read');
     await accountIn(this.ctx, actor, id);
-    const items = await this.ctx.db.providerQuotaSnapshot.findMany({
-      where: { accountId: id, metric: { not: 'project-limit' } }, distinct: ['metric', 'source'], orderBy: { observedAt: 'desc' },
-    });
-    return { items, source: items.length ? undefined : 'UNKNOWN' };
+    const snapshots = await latestQuotaSnapshots(this.ctx, actor.workspaceId, [id]);
+    const items = snapshots.filter(row => row.metric !== 'project-limit' && !row.metric.startsWith(adminUsageMetric('')))
+      .sort((a, b) => b.observedAt.getTime() - a.observedAt.getTime() || b.id.localeCompare(a.id));
+    return { items, metrics: quotaReadings(snapshots), source: snapshots.length ? undefined : 'UNKNOWN' };
   }
 }

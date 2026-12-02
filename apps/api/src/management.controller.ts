@@ -6,14 +6,13 @@ import { getProvider, heartbeatKey, providerCatalog, providerCredentials, type R
 import { credentialContext, opaqueToken, passwordHash, publicUrl, scopes, tokenHash } from '@560/security';
 import type { ManifestV1 } from '@560/validation';
 import { APP, ApiContext, type Identity } from './context.ts';
-import { ApiError, email, missing, name, page, pageQuery, paginated, parse, safePassword, slug, uuid } from './common.ts';
+import { ApiError, email, hostname, missing, name, page, pageQuery, paginated, parse, safePassword, slug, uuid } from './common.ts';
 import { accountIn, projectIn } from './project-accounts.controller.ts';
 import { targetIn } from './deployments.controller.ts';
 import { applyManagedDns, dnsZoneKey, managedDnsZone, preflightPagesDns, publicManagedDnsZones, verifyDomainHttps } from './managed-dns.ts';
 
 const role = z.enum(['ADMIN', 'DEVELOPER', 'MEMBER', 'VIEWER']);
 const tokenView = { id: true, name: true, prefix: true, scopes: true, expiresAt: true, revokedAt: true, createdAt: true } as const;
-const hostname = z.string().trim().toLowerCase().max(253).regex(/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{1,62}$/);
 const viewWebhook = { id: true, url: true, events: true, enabled: true, createdAt: true } as const;
 
 @Controller()
@@ -288,7 +287,7 @@ export class ManagementController {
     return this.ctx.db.domain.update({
       where: { id }, data: {
         remoteId: result.id, status: result.status, dnsStatus: result.status === 'ACTIVE' ? 'ACTIVE' : 'PENDING',
-        tlsStatus, records: result.dns,
+        tlsStatus, verifiedAt: tlsStatus === 'ACTIVE' ? new Date() : null, records: result.dns,
       },
     });
   }

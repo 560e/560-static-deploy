@@ -354,6 +354,53 @@ test.skipIf(!enabled)('real HTTP sessions, scoped access, immutable upload, and 
     vi.unstubAllEnvs();
   }
 
+  const archivePath = '/projects/' + privateId + '/github-archive';
+  const archiveInput = { versionId: release.data.id, owner: 'synthetic-org', ownerType: 'ORG', repository: 'synthetic-site',
+    token: 'github_pat_synthetic_fixture', confirmed: true };
+  expect((await call(archivePath)).data).toEqual({ archive: null });
+  expect((await call(archivePath, { workspace: space.data.id })).response.status).toBe(404);
+  expect((await call(archivePath, { method: 'POST', body: { ...archiveInput, visibility: 'PUBLIC' } })).response.status).toBe(400);
+  expect((await call(archivePath, { method: 'POST', body: { ...archiveInput, versionId: copyVersions.data.items[0].id } })).response.status).toBe(404);
+  const archiveApiToken = await call('/api-tokens', { method: 'POST', body: { name: 'Archive permission fixture', scopes: ['artifacts:read'] } });
+  expect((await call(archivePath, { method: 'POST', auth: 'Bearer ' + archiveApiToken.data.token, body: archiveInput })).data.code).toBe('GITHUB_ARCHIVE_FORBIDDEN');
+
+  const destinationAccount = await call('/provider-accounts', { method: 'POST', body: {
+    name: 'Migration integration destination', provider: 'cloudflare-pages', accountId: '99999999999999999999999999999999', token: 'fake-pages-fixture-only',
+  } });
+  const destination = await call('/projects/' + privateId + '/targets', { method: 'POST', body: { accountId: destinationAccount.data.id } });
+  expect(destination.response.status, JSON.stringify(destination.data)).toBe(201);
+  const migrationPath = '/projects/' + privateId + '/migrations';
+  const migrationInput = { fromTargetId: target.data.id, toTargetId: destination.data.id, versionId: release.data.id };
+  const migrationKey = randomUUID();
+  const migration = await call(migrationPath, { method: 'POST', body: migrationInput, idempotency: migrationKey });
+  expect(migration.response.status, JSON.stringify(migration.data)).toBe(201);
+  expect(migration.data).toMatchObject({ status: 'QUEUED', versionId: release.data.id, oldUrl: `https://${customHost}/` });
+  expect((await call(migrationPath, { method: 'POST', body: migrationInput, idempotency: migrationKey })).data.id).toBe(migration.data.id);
+  expect((await call(migrationPath, { workspace: space.data.id })).response.status).toBe(404);
+  const completePath = migrationPath + '/' + migration.data.id + '/complete';
+  expect((await call(completePath, { method: 'POST', body: { confirm: true } })).data.code).toBe('MIGRATION_NOT_VERIFIED');
+  const migrationDb = createDatabase(database);
+  const movedHost = 'move-' + unique() + '.example.com';
+  try {
+    await migrationDb.$transaction([
+      migrationDb.deployment.update({ where: { id: migration.data.deploymentId }, data: {
+        status: 'SUCCESS', finishedAt: new Date(), verifiedAt: new Date(), url: 'https://fixture.pages.dev/',
+      } }),
+      migrationDb.deploymentTarget.update({ where: { id: destination.data.id }, data: {
+        currentDeploymentId: migration.data.deploymentId, currentVersionId: release.data.id, url: 'https://fixture.pages.dev/',
+      } }),
+    ]);
+    expect((await call(migrationPath)).data.items[0]).toMatchObject({ status: 'READY', url: 'https://fixture.pages.dev/' });
+    await migrationDb.deploymentTarget.update({ where: { id: destination.data.id }, data: { currentDeploymentId: null } });
+    expect((await call(migrationPath)).data.items[0]).toMatchObject({ status: 'OUTDATED', url: null });
+    await migrationDb.deploymentTarget.update({ where: { id: destination.data.id }, data: { currentDeploymentId: migration.data.deploymentId } });
+    const confirmation = { confirm: true, hostname: movedHost, confirmHostname: movedHost };
+    expect((await call(completePath, { method: 'POST', body: confirmation })).data.code).toBe('MIGRATION_DOMAIN_NOT_VERIFIED');
+    await migrationDb.domain.create({ data: { workspaceId: workspace, targetId: destination.data.id, hostname: movedHost,
+      status: 'ACTIVE', dnsStatus: 'ACTIVE', tlsStatus: 'ACTIVE', verifiedAt: new Date() } });
+    expect((await call(completePath, { method: 'POST', body: confirmation })).data).toMatchObject({ status: 'COMPLETE', domainHostname: movedHost });
+    expect((await call('/targets/' + target.data.id)).data.currentDeploymentId).toBe(deploymentId);
+  } finally { await migrationDb.$disconnect(); }
 
   const secondTarget = await call('/projects/' + privateId + '/targets', { method: 'POST', body: { accountId: account.data.id, name: 'cancel-' + unique() } });
   expect(secondTarget.response.status).toBe(201);
@@ -361,6 +408,25 @@ test.skipIf(!enabled)('real HTTP sessions, scoped access, immutable upload, and 
   expect(queuedAgain.response.status).toBe(201);
   const canceled = await call('/deployments/' + queuedAgain.data.deployments[0].id + '/cancel', { method: 'POST' });
   expect(canceled.data.status).toBe('CANCELED');
+  const platformTaskList = await call('/platform/tasks');
+  expect(platformTaskList.response.status, JSON.stringify(platformTaskList.data)).toBe(200);
+  expect(platformTaskList.data.recent).toContainEqual(expect.objectContaining({ id: queuedAgain.data.deployments[0].id, status: 'CANCELED',
+    project: expect.objectContaining({ name: 'Renamed' }) }));
+  const fixtureEmail = `member-${unique()}@deploy.test`;
+  const memberLoginBody = { email: fixtureEmail, password: 'member-integration-strong-password' };
+  const member = await call('/members', { method: 'POST', body: { ...memberLoginBody, role: 'VIEWER' } });
+  const memberLogin = await call('/auth/login', { method: 'POST', body: memberLoginBody });
+  expect(memberLogin.response.status).toBe(201);
+  const memberAuth = memberLogin.response.headers.get('set-cookie')!.split(';')[0];
+  expect((await call('/platform/users', { auth: memberAuth })).response.status).toBe(403);
+  expect((await call('/platform/users?search=' + encodeURIComponent(fixtureEmail))).data.items).toEqual([
+    expect.objectContaining({ id: member.data.id, active: true, email: fixtureEmail }),
+  ]);
+  const accountPath = '/platform/users/' + member.data.id;
+  expect((await call(accountPath, { method: 'PATCH', body: { active: false, confirmEmail: 'wrong@deploy.test' } })).response.status).toBe(400);
+  expect((await call(accountPath, { method: 'PATCH', body: { active: false, confirmEmail: fixtureEmail } })).data.active).toBe(false);
+  expect((await call('/auth/session', { auth: memberAuth })).response.status).toBe(401);
+  expect((await call(accountPath, { method: 'PATCH', body: { active: true, confirmEmail: fixtureEmail } })).data.active).toBe(true);
   const token = await call('/api-tokens', { method: 'POST', body: { name: 'Read integration', scopes: ['projects:read'] } });
   expect(token.response.status).toBe(201);
   bearer = 'Bearer ' + token.data.token;

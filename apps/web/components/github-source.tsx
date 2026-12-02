@@ -7,6 +7,7 @@ import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { api, errorText, items, useResource } from "../lib/api";
 import { canWrite, formatDate, providerNames, type Account, type Project, type Provider, type Target, type Version, type Workspace } from "../lib/models";
+import { GitHubArchive } from "./github-archive";
 import { Empty, External, Field, Loading, Problem, ProviderMark, SectionHead } from "./ui";
 
 const modeLabels = { PREVIEW: "预览", PRODUCTION: "正式发布" };
@@ -98,6 +99,7 @@ export function GitHubSource({ workspace, project, targets, versions, reloadProj
         : source ? <SourceSummary source={source} targets={targets} /> : <Empty title="尚未配置 GitHub 源" icon={GitBranch} />)}
     </section>
     {source && <SyncStatus source={source} versions={versions} refresh={() => void result.refetch()} refreshing={result.isFetching} />}
+    <GitHubArchive key={project.id} workspace={workspace} project={project} versions={versions} />
   </>;
 }
 

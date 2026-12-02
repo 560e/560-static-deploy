@@ -18,6 +18,9 @@ import { DeploymentsController } from './deployments.controller.ts';
 import { ManagementController } from './management.controller.ts';
 import { SiteSettingsController } from './site-settings.controller.ts';
 import { GitHubSourceController } from './github-source.controller.ts';
+import { GitHubArchiveController } from './github-archive.controller.ts';
+import { ProjectMigrationsController } from './project-migrations.controller.ts';
+import { PlatformOperationsController } from './platform-operations.controller.ts';
 import { startGitHubPolling } from './github-source.ts';
 
 @Catch()
@@ -70,7 +73,8 @@ async function start() {
 
   @Module({
     providers: [{ provide: APP, useValue: ctx }],
-    controllers: [ProjectAccountsController, ArtifactsController, DeploymentsController, ManagementController, SiteSettingsController, GitHubSourceController],
+    controllers: [ProjectAccountsController, ArtifactsController, DeploymentsController, ManagementController, SiteSettingsController,
+      GitHubSourceController, GitHubArchiveController, ProjectMigrationsController, PlatformOperationsController],
   })
   class AppModule {}
 

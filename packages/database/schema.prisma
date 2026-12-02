@@ -105,6 +105,8 @@ model Project {
   slug        String
   name        String
   description String            @default("")
+  projectType String            @default("静态站点") @db.VarChar(60)
+  coverUrl    String?           @db.VarChar(2048)
   tags        String[]          @default([])
   categoryId  String?           @db.Uuid
   category    ProjectCategory?  @relation(fields: [categoryId], references: [id])
@@ -118,6 +120,8 @@ model Project {
   batches     DeploymentBatch[]
   favorites   ProjectFavorite[]
   githubSource GithubSource?
+  githubArchive GithubArchive?
+  migrations ProjectMigration[]
 
   @@unique([workspaceId, id])
   @@index([workspaceId, deletedAt, createdAt])
@@ -220,6 +224,34 @@ model GithubSource {
   @@index([autoSync, nextSyncAt, leaseUntil])
   @@map("github_sources")
 }
+
+model GithubArchive {
+  id               String          @id @default(uuid()) @db.Uuid
+  workspaceId      String          @db.Uuid
+  projectId        String          @db.Uuid
+  project          Project         @relation(fields: [workspaceId, projectId], references: [workspaceId, id])
+  owner            String
+  ownerType        String
+  repository       String
+  visibility       String
+  repositoryId     String?
+  branch           String?
+  url              String?
+  status           String
+  lastVersionId    String?         @db.Uuid
+  pendingVersionId String?         @db.Uuid
+  commit           String?
+  lastError        String?
+  operationId      String          @db.Uuid
+  leaseToken       String?         @db.Uuid
+  leaseUntil       DateTime?       @db.Timestamptz
+  createdAt        DateTime        @default(now()) @db.Timestamptz
+  updatedAt        DateTime        @updatedAt @db.Timestamptz
+
+  @@unique([workspaceId, projectId])
+  @@map("github_archives")
+}
+
 model ProviderAccount {
   id              String                 @id @default(uuid()) @db.Uuid
   workspaceId     String                 @db.Uuid
@@ -308,11 +340,32 @@ model DeploymentBatch {
   mode           DeploymentMode @default(PRODUCTION)
   createdAt      DateTime       @default(now()) @db.Timestamptz
   deployments    Deployment[]
+  migration      ProjectMigration?
 
   @@unique([workspaceId, projectId, idempotencyKey])
   @@unique([workspaceId, projectId, versionId, id])
   @@index([workspaceId, createdAt])
   @@map("deployment_batches")
+}
+
+model ProjectMigration {
+  id                  String          @id @default(uuid()) @db.Uuid
+  workspaceId         String          @db.Uuid
+  projectId           String          @db.Uuid
+  project             Project         @relation(fields: [workspaceId, projectId], references: [workspaceId, id])
+  fromTargetId        String          @db.Uuid
+  toTargetId          String          @db.Uuid
+  versionId           String          @db.Uuid
+  batchId             String          @unique @db.Uuid
+  batch               DeploymentBatch @relation(fields: [workspaceId, projectId, versionId, batchId], references: [workspaceId, projectId, versionId, id])
+  oldUrl              String?
+  domainHostname      String?
+  completedAt         DateTime?       @db.Timestamptz
+  createdAt           DateTime        @default(now()) @db.Timestamptz
+
+  @@unique([workspaceId, projectId, versionId, batchId])
+  @@index([workspaceId, projectId, createdAt])
+  @@map("project_migrations")
 }
 model Deployment {
   id                 String           @id @default(uuid()) @db.Uuid
@@ -387,6 +440,7 @@ model Domain {
   status      String           @default("PENDING")
   dnsStatus   String           @default("UNKNOWN")
   tlsStatus   String           @default("UNKNOWN")
+  verifiedAt  DateTime?        @db.Timestamptz
   records     Json?
   createdAt   DateTime         @default(now()) @db.Timestamptz
 

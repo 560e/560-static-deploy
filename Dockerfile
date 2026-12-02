@@ -16,6 +16,12 @@ RUN pnpm install --frozen-lockfile
 RUN DATABASE_URL=postgresql://build:build@localhost:5432/build pnpm db:generate
 
 FROM workspace AS api
+USER root
+ARG ARCHIVE_GIT_VERSION=1:2.47.3-0+deb13u1
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends "git=$ARCHIVE_GIT_VERSION" "git-man=$ARCHIVE_GIT_VERSION" \
+    && rm -rf /var/lib/apt/lists/*
+USER node
 ENV NODE_ENV=production
 EXPOSE 4000
 CMD ["pnpm", "api"]

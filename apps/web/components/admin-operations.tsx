@@ -9,15 +9,27 @@ import { Empty, Field, Loading, Problem, SectionHead, Status } from "./ui";
 type Audit = { id: string; action: string; requestId?: string; createdAt: string };
 type Report = { id: string; projectId: string; reason: string; status: string; createdAt: string };
 type Health = { database: boolean; redis: boolean; worker: boolean };
-type Quota = { id: string; metric: string; source: string; limit: number | null; used: number | null; observedAt: string };
+type Quota = {
+  id: string; metric: string; source: string; limit: number | null; used: number | null; observedAt: string | null;
+  remaining?: number | null; limitObservedAt?: string | null; isUnlimited?: boolean;
+};
 const metrics: Record<string, string> = {
   "max-files": "文件数", "max-file-bytes": "单个文件字节数", "artifact-bytes": "产物总字节数", "project-usage": "项目数",
+  "monthly-transfer-mib": "月流量（MiB）", "build-count": "构建次数", "daily-requests": "日请求数",
+  "storage-mib": "存储用量（MiB）", "api-calls": "API 调用次数",
+  "commercial-use": "允许商用", "monthly-cost-cny-cents": "月费用估计（人民币分）",
 };
+const consumption = new Set(["project-usage", "monthly-transfer-mib", "build-count", "daily-requests", "storage-mib", "api-calls"]);
+const quotaSources: Record<string, string> = {
+  ADMIN_CONFIG: "管理员录入", PROVIDER_API: "服务商 API", PLAN_REFERENCE: "公开套餐参考", PLATFORM_COUNT: "平台统计", UNKNOWN: "来源未知",
+};
+const quotaValue = (value: number | null | undefined) => value?.toLocaleString("zh-CN") ?? "未知";
 
 export function AdminOperations({ workspace }: { workspace: Workspace }) {
   const id = workspace.id;
   const allowed = canAdmin(workspace);
   const [selected, setSelected] = useState("");
+  const [metric, setMetric] = useState("project-usage");
   const [failure, setFailure] = useState("");
   const [busy, setBusy] = useState(false);
   const load = useCallback(async (signal: AbortSignal) => {
@@ -31,20 +43,39 @@ export function AdminOperations({ workspace }: { workspace: Workspace }) {
     return { health, audit: audit.items, reports: reports.items, accounts };
   }, [id, allowed]);
   const result = useResource(["admin-operations", id], load);
-  const loadQuota = useCallback((signal: AbortSignal) => selected
-    ? items<Quota>("/provider-accounts/" + encodeURIComponent(selected) + "/quota", id, signal) : Promise.resolve([]), [id, selected]);
+  const loadQuota = useCallback(async (signal: AbortSignal) => {
+    if (!selected) return [];
+    const current = await api<{ items: Quota[]; metrics?: Quota[] }>("/provider-accounts/" + encodeURIComponent(selected) + "/quota", id, { signal });
+    return current.metrics ?? current.items;
+  }, [id, selected]);
   const quotas = useResource(["provider-quotas", id, selected], loadQuota);
   if (!allowed) return null;
 
   async function updateQuota(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!selected) return;
-    const fields = new FormData(event.currentTarget);
+    const form = event.currentTarget;
+    const fields = new FormData(form);
+    const limit = String(fields.get("limit") ?? "");
+    const used = String(fields.get("used") ?? "");
+    const measurement = String(fields.get("observedAt") ?? "");
+    const clearLimit = fields.has("clearLimit");
+    const clearUsage = fields.has("clearUsage");
+    if ((!limit && !used && !clearLimit && !clearUsage) || (measurement && (!used || clearUsage))) {
+      setFailure("请填写需要更新的上限或使用量。填写观测时间时需要提供实际使用量。");
+      return;
+    }
     setBusy(true); setFailure("");
     try {
       await api("/provider-accounts/" + encodeURIComponent(selected) + "/quota", id, {
-        method: "PATCH", body: { metric: fields.get("metric"), limit: Number(fields.get("limit")) },
+        method: "PATCH", body: {
+          metric,
+          ...(clearLimit || limit ? { limit: clearLimit ? null : Number(limit) } : {}),
+          ...(clearUsage || used ? { used: clearUsage ? null : Number(used) } : {}),
+          ...(measurement ? { observedAt: new Date(measurement).toISOString() } : {}),
+        },
       });
+      form.reset();
       quotas.reload();
     } catch (error) { setFailure(errorText(error)); }
     finally { setBusy(false); }
@@ -66,6 +97,9 @@ export function AdminOperations({ workspace }: { workspace: Workspace }) {
   if (!result.data) {
     return result.error ? <Problem message={result.error} retry={result.reload} /> : <Loading />;
   }
+  const selectedAccount = result.data.accounts.find(account => account.id === selected);
+  const canRecordUsage = consumption.has(metric) && !selectedAccount?.sourceAccountId;
+  const visibleQuotas = quotas.data?.filter(entry => entry.source !== "UNKNOWN" || entry.metric === metric);
   return <>
     <Problem message={failure} />
     <section className="panel form-panel">
@@ -79,15 +113,37 @@ export function AdminOperations({ workspace }: { workspace: Workspace }) {
         <Field label="托管账户"><select value={selected} onChange={event => setSelected(event.target.value)}>
           <option value="">选择账户</option>{result.data.accounts.map(account => <option key={account.id} value={account.id}>{account.name}</option>)}
         </select></Field>
-        {selected && <><div className="form-columns">
-          <Field label="指标"><select name="metric">{Object.entries(metrics).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></Field>
-          <Field label="管理员上限"><input name="limit" type="number" min={1} max={2147483647} required /></Field>
-        </div><div><button className="button secondary" disabled={busy}>保存上限</button></div></>}
+        {selected && <>
+          <Field label="指标"><select value={metric} onChange={event => setMetric(event.target.value)}>
+            {Object.entries(metrics).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+          </select></Field>
+          <div className="form-columns" key={selected + metric}>
+            {metric === "commercial-use" ? <Field label="管理员商用政策"><select name="limit" defaultValue="">
+              <option value="">不变</option><option value="1">已确认允许商用</option><option value="0">不允许商用</option>
+            </select></Field> : <Field label={metric === "monthly-cost-cny-cents" ? "管理员登记的月费用估计（人民币分）" : "管理员上限"}>
+              <input name="limit" type="number" min={0} max={2147483647} placeholder="留空则不变" />
+            </Field>}
+            <label className="check-option"><input name="clearLimit" type="checkbox" /> 清除上限或政策</label>
+            {canRecordUsage && <>
+              <Field label="实际使用量"><input name="used" type="number" min={0} max={2147483647} placeholder="留空则不变" /></Field>
+              <Field label="观测时间" help="留空时记录提交时间。"><input name="observedAt" type="datetime-local" /></Field>
+              <label className="check-option"><input name="clearUsage" type="checkbox" /> 清除使用量</label>
+            </>}
+          </div>
+          <div><button className="button secondary" disabled={busy}>保存配额</button></div>
+        </>}
       </form>
       <Problem message={quotas.error} retry={quotas.reload} />
-      {selected && (quotas.data?.length ? <dl className="info-grid">{quotas.data.map(entry => <div key={entry.id}><dt>{metrics[entry.metric] ?? entry.metric}</dt>
-        <dd>{entry.used?.toLocaleString("zh-CN") ?? "未知"} / {entry.limit?.toLocaleString("zh-CN") ?? "未知"}</dd>
-        <small>{entry.source} · {formatDate(entry.observedAt)}</small></div>)}</dl> : <p className="muted">当前没有配额观测记录。</p>)}
+      {selected && (visibleQuotas?.length ? <dl className="info-grid">{visibleQuotas.map(entry => <div key={entry.id}><dt>{metrics[entry.metric] ?? entry.metric}</dt>
+        {entry.metric === "commercial-use"
+          ? <dd>{entry.limit == null ? "未知" : entry.limit === 1 ? "允许商用" : "不允许商用"}</dd>
+          : consumption.has(entry.metric)
+            ? <dd>使用 {quotaValue(entry.used)} · 上限 {entry.isUnlimited ? "无固定上限" : quotaValue(entry.limit)} · 观测剩余 {quotaValue(entry.remaining)}</dd>
+            : <dd>{quotaValue(entry.limit)}</dd>}
+        <small>{quotaSources[entry.source] ?? entry.source}
+          {entry.observedAt && <> · 使用量观测于 {formatDate(entry.observedAt)}</>}
+          {entry.limitObservedAt && <> · 上限记录于 {formatDate(entry.limitObservedAt)}</>}</small></div>)}</dl>
+        : <p className="muted">当前没有配额观测记录。</p>)}
     </section>
     <section className="panel form-panel">
       <SectionHead title="项目举报" action={<ShieldCheck size={20} />} />

@@ -7,6 +7,7 @@ export const routing = z.enum(['STATIC', 'SPA']);
 export const name = z.string().trim().min(1).max(120);
 export const slug = z.string().regex(/^[a-z0-9](?:[a-z0-9-]{0,47}[a-z0-9])?$/);
 export const email = z.email().max(200).transform(value => value.toLowerCase());
+export const hostname = z.string().trim().toLowerCase().max(253).regex(/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{1,62}$/);
 export const safePassword = z.string().min(12).max(128);
 export const missing = () => new ApiError(404, 'NOT_FOUND', '资源不存在');
 

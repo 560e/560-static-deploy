@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Activity, ArrowLeft, ArrowUpRight, CheckCircle2, Clock3, FileTerminal, LoaderCircle, Radio, RefreshCw, RotateCcw, Search, TimerReset, TriangleAlert } from "lucide-react";
+import { Activity, ArrowLeft, ArrowUpRight, CheckCircle2, Clock3, Copy, Download, FileTerminal, LoaderCircle, Radio, RefreshCw, RotateCcw, Search, TimerReset, TriangleAlert } from "lucide-react";
 import { useCallback, useState } from "react";
 import { api, errorText, items, useDeploymentUpdates, useResource } from "../lib/api";
 import { canWrite, formatDate, providerNames, succeeded, terminal, webUrl, type Batch, type Deployment, type DeploymentLog, type Project, type Workspace } from "../lib/models";
@@ -67,11 +67,28 @@ export function BatchDetail({ workspace, id }: { workspace: Workspace; id: strin
   </>;
 }
 
+async function loadDeploymentLogs(path: string, workspaceId: string, signal: AbortSignal) {
+  const logs: DeploymentLog[] = [];
+  let after = 0;
+  while (true) {
+    const { items: page } = await api<{ items: DeploymentLog[] }>(path + "/logs" + (after ? "?after=" + after : ""), workspaceId, { signal });
+    logs.push(...page);
+    if (page.length < 500) return logs;
+    const next = Number(page.at(-1)?.id);
+    if (!Number.isInteger(next) || next <= after) throw new Error("发布日志分页响应无效。");
+    after = next;
+  }
+}
+
+function logText(logs: DeploymentLog[]) {
+  return logs.map(log => [log.createdAt && "[" + log.createdAt + "]", log.level ?? "INFO", log.stage, log.message].filter(Boolean).join(" ")).join("\n") + "\n";
+}
+
 export function ReleaseDetail({ workspace, id }: { workspace: Workspace; id: string }) {
   const router = useRouter();
   const path = "/deployments/" + encodeURIComponent(id);
   const load = useCallback(async (signal: AbortSignal) => {
-    const [deployment, logs] = await Promise.all([api<Deployment>(path, workspace.id, { signal }), items<DeploymentLog>(path + "/logs", workspace.id, signal)]);
+    const [deployment, logs] = await Promise.all([api<Deployment>(path, workspace.id, { signal }), loadDeploymentLogs(path, workspace.id, signal)]);
     return { deployment, logs };
   }, [path, workspace.id]);
   const result = useResource(["deployment-detail", workspace.id, id], load);
@@ -80,7 +97,9 @@ export function ReleaseDetail({ workspace, id }: { workspace: Workspace; id: str
   const [busy, setBusy] = useState("");
   const [confirmRollback, setConfirmRollback] = useState(false);
   const [issuedAccess, setIssuedAccess] = useState<{ url: string; temporary: boolean }>();
+  const [logCopy, setLogCopy] = useState<"copied" | "failed">();
   const current = result.data?.deployment;
+  const logs = result.data?.logs ?? [];
   const live = Boolean(current && (!terminal(current.status) || (current.status === "UNKNOWN" && current.finishedAt === null)));
   useDeploymentUpdates(workspace.id, result.reload, live, id);
   async function act(name: "retry" | "rollback" | "sync") {
@@ -106,6 +125,20 @@ export function ReleaseDetail({ workspace, id }: { workspace: Workspace; id: str
       setIssuedAccess({ url, temporary: access.temporary });
     } catch (error) { setFailure(errorText(error)); }
     finally { setBusy(""); }
+  }
+
+  async function copyLogs() {
+    try { await navigator.clipboard.writeText(logText(logs)); setLogCopy("copied"); }
+    catch { setLogCopy("failed"); }
+  }
+
+  function downloadLogs() {
+    const url = URL.createObjectURL(new Blob([logText(logs)], { type: "text/plain;charset=utf-8" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "deployment-" + id + ".log";
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
   const status = current?.status.toUpperCase() ?? "";
   const needsReconcile = /UNKNOWN|UNCERTAIN|UNVERIFIED|RECONCILIATION/.test(status);
@@ -140,8 +173,14 @@ export function ReleaseDetail({ workspace, id }: { workspace: Workspace; id: str
           <div><dt>提交时间</dt><dd>{formatDate(current.createdAt)}</dd></div><div><dt>{current.previewUrl ? "预览地址" : "公开地址"}</dt><dd><External url={current.previewUrl ?? current.url} /></dd></div>
         </dl>
       </section>
-      <section className="panel log-panel"><SectionHead title="发布日志" action={live && <span className="live-indicator"><Radio size={16} />实时更新</span>} />
-        {result.data?.logs.length ? <ol className="logs" aria-label="发布日志">{result.data.logs.map((log, index) => <li key={log.id ?? index}><time>{formatDate(log.createdAt)}</time><span className={"log-level " + (log.level?.toLowerCase() ?? "")}>{log.level ?? "INFO"}</span>{log.stage && <span className="log-stage">{log.stage}</span>}<span>{log.message}</span></li>)}</ol> :
+      <section className="panel log-panel"><SectionHead title="发布日志" action={(live || logs.length > 0) && <div className="inline-actions">
+        {live && <span className="live-indicator"><Radio size={16} />实时更新</span>}
+        {logs.length > 0 && <><button className="button secondary compact" onClick={() => void copyLogs()}><Copy size={15} />复制日志</button>
+          <button className="button secondary compact" onClick={downloadLogs}><Download size={15} />下载日志</button></>}
+        {logCopy === "copied" && <span role="status" aria-label="日志复制结果" className="muted">已复制</span>}
+      </div>} />
+        {logCopy === "failed" && <Problem message="复制日志失败。请使用下载日志。" />}
+        {logs.length ? <ol className="logs" aria-label="发布日志">{logs.map((log, index) => <li key={log.id ?? index}><time>{formatDate(log.createdAt)}</time><span className={"log-level " + (log.level?.toLowerCase() ?? "")}>{log.level ?? "INFO"}</span>{log.stage && <span className="log-stage">{log.stage}</span>}<span>{log.message}</span></li>)}</ol> :
           <Empty title={live ? "等候发布日志" : "暂无发布日志"} icon={FileTerminal} />}
       </section>
     </>}

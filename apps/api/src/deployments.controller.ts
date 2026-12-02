@@ -9,6 +9,7 @@ import { credentialContext } from '@560/security';
 import { APP, ApiContext, type Identity } from './context.ts';
 import { ApiError, missing, page, pageQuery, paginated, parse, slug, uuid } from './common.ts';
 import { accountIn, projectIn } from './project-accounts.controller.ts';
+import { adminUsageMetric, projectCapacity, quotaReadings } from './provider-quota.ts';
 
 const modes = z.enum(['PRODUCTION', 'PREVIEW']);
 const publicDeployment = {
@@ -27,7 +28,8 @@ export async function targetIn(ctx: ApiContext, actor: Identity, id: string) {
 
 export async function enqueueDeployment(ctx: ApiContext, request: Request | undefined, actor: Identity, projectId: string, input: {
   versionId: string; targetIds: string[]; mode: 'PRODUCTION' | 'PREVIEW';
-}, key?: string, rollback?: { remoteDeploymentId?: string; remoteVersionId?: string }, guard?: (tx: Prisma.TransactionClient) => Promise<void>) {
+}, key?: string, rollback?: { remoteDeploymentId?: string; remoteVersionId?: string }, guard?: (tx: Prisma.TransactionClient) => Promise<void>,
+onCreated?: (tx: Prisma.TransactionClient, batchId: string) => Promise<void>) {
   await ctx.throttle('deploy:' + actor.workspaceId, 60, 3600);
   const idempotencyKey = parse(z.string().min(1).max(128).regex(/^[A-Za-z0-9_.:-]+$/), key ?? randomUUID());
   const { versionId, mode } = input;
@@ -54,6 +56,10 @@ export async function enqueueDeployment(ctx: ApiContext, request: Request | unde
       where: { id: { in: targetIds }, workspaceId: actor.workspaceId, projectId, remoteState: 'ACTIVE', account: { enabled: true, deletedAt: null } },
     });
     if (targets.length !== targetIds.length) throw missing();
+    if (mode === 'PREVIEW' && targets.some(target => !getProvider(target.provider).capabilities.preview ||
+      (['cloudflare-workers', 'tencent-edgeone'].includes(target.provider) && !target.remoteProjectId))) {
+      throw new ApiError(409, 'PREVIEW_UNSUPPORTED', '有托管目标尚不能预览，请先完成首次正式发布或选择其他目标');
+    }
     const quota = await tx.providerQuotaSnapshot.findMany({
       where: { accountId: { in: targets.map(target => target.accountId) }, source: 'ADMIN_CONFIG' },
       orderBy: { observedAt: 'desc' }, distinct: ['accountId', 'metric'],
@@ -66,14 +72,17 @@ export async function enqueueDeployment(ctx: ApiContext, request: Request | unde
     ))) throw new ApiError(409, 'QUOTA_EXCEEDED', '静态产物超出托管账户的配置限制');
     const needsProject = targets.filter(target => !target.remoteProjectId);
     if (needsProject.length) {
-      const usage = await tx.providerQuotaSnapshot.findMany({
-        where: { accountId: { in: needsProject.map(target => target.accountId) }, metric: 'project-usage', source: 'PROVIDER_API' },
-        orderBy: { observedAt: 'desc' }, distinct: ['accountId'],
+      const required = new Map<string, number>();
+      for (const { accountId } of needsProject) required.set(accountId, (required.get(accountId) ?? 0) + 1);
+      const providerUsage = await tx.providerQuotaSnapshot.findMany({
+        where: { accountId: { in: [...required.keys()] }, metric: { in: ['project-usage', 'project-limit'] }, source: 'PROVIDER_API' },
+        orderBy: [{ observedAt: 'desc' }, { id: 'desc' }], distinct: ['accountId', 'metric'],
       });
-      const exceedsProjects = usage.some(item => {
-        const ceiling = quota.find(entry => entry.accountId === item.accountId && entry.metric === 'project-usage')?.limit;
-        return item.used != null && ceiling != null &&
-          item.used + needsProject.filter(target => target.accountId === item.accountId).length > ceiling;
+      const observations = [...providerUsage, ...quota.filter(row => row.metric === 'project-usage' ||
+        row.metric === adminUsageMetric('project-usage'))];
+      const exceedsProjects = [...required].some(([accountId, planned]) => {
+        const capacity = projectCapacity(quotaReadings(observations.filter(row => row.accountId === accountId)));
+        return capacity.enforceableRemaining != null && planned > capacity.enforceableRemaining;
       });
       if (exceedsProjects) throw new ApiError(409, 'QUOTA_EXCEEDED', '新建托管目标会超出账户项目上限');
     }
@@ -82,6 +91,7 @@ export async function enqueueDeployment(ctx: ApiContext, request: Request | unde
     const batch = await tx.deploymentBatch.create({
       data: { workspaceId: actor.workspaceId, projectId, versionId, userId: actor.user.id, idempotencyKey, fingerprint, mode },
     });
+    await onCreated?.(tx, batch.id);
     const deployments = [];
     for (const target of targets) {
       const deployment = await tx.deployment.create({
@@ -265,7 +275,7 @@ export class DeploymentsController {
     if (!release?.verificationUrl) throw new ApiError(409, 'URL_UNAVAILABLE', '暂未获取到有效的预览地址');
     const url = new URL(release.verificationUrl);
     if (url.protocol !== 'https:' || url.username || url.password || url.port || url.hash || url.pathname !== '/' ||
-      !['.edgeone.cool', '.edgeone.site'].some(suffix => url.hostname.endsWith(suffix))) {
+      !['.edgeone.cool', '.edgeone.site', '.edgeone.app'].some(suffix => url.hostname.endsWith(suffix))) {
       throw new ApiError(409, 'URL_UNAVAILABLE', '暂未获取到有效的预览地址');
     }
     return { url: url.href, temporary: Boolean(url.search) };

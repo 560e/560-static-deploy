@@ -2,8 +2,10 @@ export type Workspace = { id: string; name: string; role: string };
 export type Session = { user: { id: string; email: string; name?: string; globalAdmin: boolean }; workspaces: Workspace[] };
 export type ProviderId = "cloudflare-workers" | "cloudflare-pages" | "tencent-edgeone" | "vercel";
 export type Routing = "STATIC" | "SPA";
+export const defaultProjectType = "静态站点";
 export type Project = {
   id: string; name: string; slug: string; description?: string | null; routing: Routing; archivedAt?: string | null;
+  projectType?: string; coverUrl?: string | null;
   createdAt?: string; updatedAt?: string; favorite?: boolean; favorites?: { id?: string }[]; tags?: string[]; categoryId?: string | null;
   targets?: { currentVersionId?: string | null; url?: string | null }[];
 };
@@ -16,7 +18,7 @@ export type Account = {
 };
 export type Target = {
   id: string; accountId?: string; name?: string; provider?: ProviderId; url?: string | null;
-  currentVersionId?: string | null; remoteProjectId?: string | null; remoteState?: string; status?: string;
+  currentVersionId?: string | null; currentDeploymentId?: string | null; remoteProjectId?: string | null; remoteState?: string; status?: string;
 };
 export type Version = {
   id: string; number: number; message?: string | null; artifactId?: string; filename?: string;
@@ -31,7 +33,7 @@ export type Deployment = {
   previewUrl?: string | null; finishedAt?: string | null; verifiedAt?: string | null; batchId?: string;
 };
 export type Batch = { id: string; status: string; deployments: Deployment[] };
-export type Domain = { id: string; hostname: string; status?: string; dnsStatus?: string; tlsStatus?: string; records?: { type: string; name: string; value: string }[] | null };
+export type Domain = { id: string; hostname: string; status?: string; dnsStatus?: string; tlsStatus?: string; verifiedAt?: string | null; records?: { type: string; name: string; value: string }[] | null };
 export type DeploymentLog = { id?: string | number; level?: string; stage?: string; message: string; createdAt?: string };
 export type Stats = { projects?: number; online?: number; providers?: number; connectedAccounts?: number; deployments?: number; successRate?: number | null; storageBytes?: number };
 export type Member = { id: string; email: string; name?: string; role: string };

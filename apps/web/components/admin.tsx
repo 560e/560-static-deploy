@@ -2,7 +2,7 @@
 
 import { AdminOperations } from "./admin-operations";
 
-import { Activity, BookOpen, CheckCircle2, Cloud, Code2, Copy, Eye, EyeOff, HardDrive, KeyRound, Monitor, Moon, Plus, Server, Settings2, ShieldCheck, Sun, Terminal, Trash2, UsersRound, X } from "lucide-react";
+import { Activity, BookOpen, CheckCircle2, Cloud, Code2, Copy, Eye, EyeOff, HardDrive, KeyRound, Monitor, Moon, Plus, Server, Settings2, ShieldCheck, Sun, Terminal, Trash2, UsersRound, Webhook, X } from "lucide-react";
 import { type FormEvent, type ReactNode, useCallback, useState } from "react";
 import { api, errorText, items, useResource } from "../lib/api";
 import { canAdmin, formatBytes, formatDate, providerNames, roleNames, type Account, type ApiToken, type Member, type Provider, type ProviderId, type Stats, type Workspace } from "../lib/models";
@@ -204,6 +204,85 @@ export function Team({ workspace }: { workspace: Workspace }) {
 }
 
 const tokenScopes = ["projects", "accounts", "deployments", "artifacts", "domains", "members", "system"].flatMap(resource => [resource + ":read", resource + ":write"]);
+
+type WebhookEndpoint = { id: string; url: string; events: string[]; enabled: boolean; createdAt: string };
+
+function WebhookSettings({ workspaceId }: { workspaceId: string }) {
+  const load = useCallback((signal: AbortSignal) => items<WebhookEndpoint>("/webhooks", workspaceId, signal), [workspaceId]);
+  const result = useResource(["webhooks", workspaceId], load);
+  const [show, setShow] = useState(false);
+  const [secret, setSecret] = useState("");
+  const [copied, setCopied] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState("");
+  const [disableId, setDisableId] = useState("");
+
+  async function create(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const fields = new FormData(event.currentTarget);
+    setBusy(true);
+    setFailure("");
+    try {
+      const { secret: createdSecret } = await api<WebhookEndpoint & { secret: string }>("/webhooks", workspaceId, {
+        body: { url: String(fields.get("url")).trim(), events: ["deployment.success"] },
+      });
+      setSecret(createdSecret);
+      setCopied(false);
+      setShow(false);
+      result.reload();
+    } catch (error) { setFailure(errorText(error)); }
+    finally { setBusy(false); }
+  }
+
+  async function disable(endpointId: string) {
+    setBusy(true);
+    setFailure("");
+    try {
+      await api("/webhooks/" + encodeURIComponent(endpointId), workspaceId, { method: "DELETE" });
+      setDisableId("");
+      result.reload();
+    } catch (error) { setFailure(errorText(error)); }
+    finally { setBusy(false); }
+  }
+
+  async function copy() {
+    setFailure("");
+    try { await navigator.clipboard.writeText(secret); setCopied(true); }
+    catch { setFailure("复制签名密钥失败。请手动复制。"); }
+  }
+
+  return <section className="panel form-panel" aria-label="Webhook 管理">
+    <SectionHead title="Webhook" description="将验证成功的发布发送到公网 HTTPS 接收地址。" action={
+      <button type="button" className="button secondary compact" aria-expanded={show} disabled={busy}
+        onClick={() => { setShow(!show); setFailure(""); }}><Plus size={15} />创建 Webhook</button>
+    } />
+    <Problem message={result.error} retry={result.reload} />
+    <Problem message={failure} />
+    {secret && <div className="confirm-box">
+      <p>签名密钥仅在创建时显示。请复制并保存到机密管理工具。</p>
+      <div className="copy-row">
+        <input readOnly aria-label="Webhook 签名密钥" value={secret} />
+        <button type="button" className="button secondary compact" onClick={() => void copy()}><Copy size={15} />{copied ? "已复制" : "复制"}</button>
+        <button type="button" className="icon-button" aria-label="关闭签名密钥" onClick={() => setSecret("")}><X size={16} /></button>
+      </div>
+    </div>}
+    {show && <form className="stack" onSubmit={create}>
+      <Field label="接收地址"><input type="url" name="url" required maxLength={1024} placeholder="https://example.com/webhooks" disabled={busy} /></Field>
+      <p className="muted">发布验证成功 <code>deployment.success</code></p>
+      <div className="inline-actions"><button className="button primary" disabled={busy}>保存 Webhook</button>
+        <button className="button ghost" type="button" disabled={busy} onClick={() => setShow(false)}>取消</button></div>
+    </form>}
+    {result.data?.length ? <div className="detail-list">{result.data.map(endpoint => <div className="token-row" key={endpoint.id}>
+      <span className="item-icon"><Webhook size={17} /></span><span><strong>{endpoint.url}</strong><small>{endpoint.events.join(" · ")} · {formatDate(endpoint.createdAt)}</small></span>
+      <Status value={endpoint.enabled ? "ACTIVE" : "DISABLED"} />
+      {endpoint.enabled && (disableId === endpoint.id ? <div className="inline-actions">
+        <button className="button danger-button compact" disabled={busy} onClick={() => void disable(endpoint.id)}>确认停用</button>
+        <button className="icon-button" aria-label="取消停用" disabled={busy} onClick={() => setDisableId("")}><X size={16} /></button>
+      </div> : <button className="button secondary compact" aria-label={"停用 Webhook " + endpoint.url} disabled={busy} onClick={() => setDisableId(endpoint.id)}>停用</button>)}
+    </div>)}</div> : result.loading ? <Loading /> : result.data && <Empty title="暂无 Webhook" icon={Webhook} />}
+  </section>;
+}
+
 export function Developer({ workspace }: { workspace: Workspace }) {
   const id = workspace.id;
   const writable = canAdmin(workspace);
@@ -242,7 +321,7 @@ export function Developer({ workspace }: { workspace: Workspace }) {
   }
 
   return <>
-    <Header title="开发者" description="管理程序访问令牌，接入 REST API、CLI 和 MCP。" actions={writable && <button className="button primary" onClick={() => { setShow(!show); setFailure(""); }}><Plus size={17} />创建令牌</button>} />
+    <Header title="开发者" description="管理访问令牌和发布通知，接入 REST API、CLI 和 MCP。" actions={writable && <button className="button primary" onClick={() => { setShow(!show); setFailure(""); }}><Plus size={17} />创建令牌</button>} />
     <Problem message={result.error ?? failure} retry={result.error ? result.reload : undefined} />
     {secret && <section className="panel form-panel"><SectionHead title="保存新令牌" description="明文仅在创建时显示，复制后请存入机密管理工具。" action={<button className="icon-button" aria-label="关闭令牌" onClick={() => setSecret("")}><X size={18} /></button>} /><div className="copy-row"><input readOnly aria-label="新 API 令牌" value={secret} /><button className="button secondary" onClick={() => void copy()}><Copy size={16} />{copied ? "已复制" : "复制"}</button></div></section>}
     {show && writable && <section className="panel form-panel"><SectionHead title="创建 API 令牌" /><form className="stack" onSubmit={create}>
@@ -254,6 +333,7 @@ export function Developer({ workspace }: { workspace: Workspace }) {
       {result.data?.length ? <div className="detail-list">{result.data.map(token => <div className="token-row" key={token.id}><span className="item-icon"><KeyRound size={17} /></span><span><strong>{token.name} {token.prefix && <code>{token.prefix}…</code>}</strong><small>{token.scopes.join(" · ")}</small></span><small className="muted">{token.revokedAt ? "已撤销" : token.expiresAt ? "到期 " + formatDate(token.expiresAt) : formatDate(token.createdAt)}</small>{writable && !token.revokedAt && (revokeId === token.id ? <div className="inline-actions"><button className="button danger-button compact" onClick={() => void revoke(token.id)} disabled={busy}>确认撤销</button><button className="icon-button" aria-label="取消撤销" onClick={() => setRevokeId("")}><X size={16} /></button></div> : <button className="button secondary compact" onClick={() => setRevokeId(token.id)} disabled={busy}><Trash2 size={15} />撤销</button>)}</div>)}</div> :
         result.loading ? <Loading /> : result.data && <Empty title="暂无 API 令牌" icon={KeyRound} />}
     </section>}
+    {writable && <WebhookSettings key={id} workspaceId={id} />}
     <section className="panel form-panel"><SectionHead title="接入指南" /><div className="guide-grid">
       <div><Code2 size={21} /><strong>REST API</strong><p>使用 Bearer Token 和工作空间 ID 调用 <code>/api/v1</code>。</p><a className="button secondary compact" href="/api/docs-json" target="_blank" rel="noreferrer"><BookOpen size={15} />OpenAPI</a></div>
       <div><Terminal size={21} /><strong>CLI / MCP</strong><p>通过环境变量配置 <code>DEPLOY560_ORIGIN</code>、<code>DEPLOY560_TOKEN</code> 和 <code>DEPLOY560_WORKSPACE</code>。</p></div>
