@@ -76,6 +76,52 @@ afterAll(async () => {
   if (storage) await rm(storage, { recursive: true, force: true });
 });
 
+test.skipIf(!enabled)('Vercel Team IDs preserve case and become fixed when shared or bound', async () => {
+  const login = await call('/auth/login', { method: 'POST', body: {
+    email: 'integration-admin@deploy.test', password: 'integration-only-strong-password',
+  } });
+  expect(login.response.status).toBe(201);
+  const auth = login.response.headers.get('set-cookie')!.split(';')[0];
+  const workspace = login.data.workspaces[0].id;
+  const request = (path: string, options: Parameters<typeof call>[1] = {}) => call(path, { auth, workspace, ...options });
+  const input = { provider: 'vercel', name: 'Vercel integration credential', token: 'vercel-fixture-credential-only' };
+  const teamId = 'team_ABCdef123';
+  expect((await request('/provider-accounts', { method: 'POST', body: input })).data.code).toBe('INCOMPLETE_CREDENTIALS');
+  expect((await request('/provider-accounts', {
+    method: 'POST', body: { ...input, accountId: 'abcdef0123456789abcdef0123456789' },
+  })).response.status).toBe(400);
+  const created = await request('/provider-accounts', { method: 'POST', body: { ...input, accountId: teamId } });
+  expect(created.response.status, JSON.stringify(created.data)).toBe(201);
+  expect(created.data.accountId).toBe(teamId);
+  expect(created.data.credential.masked).toBe('••••only');
+  expect(JSON.stringify(created.data)).not.toContain(input.token);
+
+  const account = '/provider-accounts/' + created.data.id;
+  const update = (body: unknown) => request(account, { method: 'PATCH', body });
+  expect((await update({ provider: 'cloudflare-workers' })).response.status).toBe(400);
+  expect((await update({ accountId: 'team_short' })).response.status).toBe(400);
+  const corrected = await update({ accountId: teamId.toLowerCase() });
+  expect(corrected.response.status).toBe(200);
+  expect(corrected.data.accountId).toBe(teamId.toLowerCase());
+  expect(corrected.data.credential.masked).toBe(created.data.credential.masked);
+
+  const space = await request('/workspaces', { method: 'POST', body: { name: 'Vercel integration space', slug: 's-' + unique() } });
+  expect(space.response.status).toBe(201);
+  const grant = await request(account + '/share', { method: 'POST', body: { workspaceId: space.data.id, confirmTerms: true } });
+  expect(grant.response.status).toBe(201);
+  expect((await update({ accountId: teamId })).data.code).toBe('ACCOUNT_ID_IN_USE');
+  expect((await request('/provider-accounts/' + grant.data.id, {
+    method: 'PATCH', workspace: space.data.id, body: { accountId: teamId },
+  })).data.code).toBe('ACCOUNT_ID_IN_USE');
+  expect((await request(account + '/share/' + space.data.id, { method: 'DELETE' })).response.status).toBe(200);
+
+  const project = await request('/projects', { method: 'POST', body: { name: 'Vercel identity protection', slug: 've-' + unique() } });
+  expect(project.response.status).toBe(201);
+  const target = await request('/projects/' + project.data.id + '/targets', { method: 'POST', body: { accountId: created.data.id } });
+  expect(target.response.status, JSON.stringify(target.data)).toBe(201);
+  expect((await update({ accountId: teamId })).data.code).toBe('ACCOUNT_ID_IN_USE');
+});
+
 test.skipIf(!enabled)('real HTTP sessions, scoped access, immutable upload, and durable idempotent batch', async () => {
   const openapi = await (await fetch(origin + '/api/docs-json')).json();
   expect(openapi.paths['/api/v1/uploads/{id}/content'].put.requestBody.content['application/octet-stream'].schema.format).toBe('binary');
@@ -209,8 +255,14 @@ test.skipIf(!enabled)('real HTTP sessions, scoped access, immutable upload, and 
       return receipt;
     },
   };
-  const runner = new DeploymentRunner(() => fake, async () => ({ status: 200, body: bytes }));
+  const customHost = 'release-' + unique() + '.example.com';
+  const probed: string[] = [];
+  const runner = new DeploymentRunner(() => fake, async url => {
+    probed.push(url.hostname);
+    return { status: url.hostname === customHost ? 200 : 522, body: bytes };
+  });
   try {
+    await runner.db.domain.create({ data: { workspaceId: workspace, targetId: target.data.id, hostname: customHost, status: 'ACTIVE' } });
     await Promise.all([runner.process({ deploymentId, generation: 1 }), runner.process({ deploymentId, generation: 1 })]);
     const queued = await runner.db.deployment.findUniqueOrThrow({ where: { id: deploymentId } });
     expect(queued.status).toBe('QUEUED');
@@ -230,6 +282,8 @@ test.skipIf(!enabled)('real HTTP sessions, scoped access, immutable upload, and 
     expect(reads).toBe(1);
     expect(writes).toBe(1);
     expect(verified.data.status).toBe('SUCCESS');
+    expect(verified.data.url).toBe(`https://${customHost}/`);
+    expect(probed).toEqual(['fixture.workers.dev', customHost]);
     expect(verified.data.remoteVersionId).toBe(receipt.remoteVersionId);
     expect(verified.data.remoteDeploymentId).toBe(receipt.remoteDeploymentId);
     const updated = await call('/targets/' + target.data.id);

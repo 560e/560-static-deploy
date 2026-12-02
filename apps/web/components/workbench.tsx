@@ -8,7 +8,8 @@ import { Activity, ArrowRight, ArrowUpRight, BookOpen, Boxes, ChevronDown, Circl
 import { useCallback, useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
-import { api, ApiError, errorText } from "../lib/api";
+import { siteSettingsPath, type SiteSettings } from "../../../packages/site-settings";
+import { api, ApiError, errorText, useResource } from "../lib/api";
 import type { Session } from "../lib/models";
 import { roleNames } from "../lib/models";
 import { Accounts, Developer, Settings, Team } from "./admin";
@@ -16,6 +17,7 @@ import { Button } from "./button";
 import { BatchDetail, Deployments, ReleaseDetail } from "./deployments";
 import { Dashboard, ProjectDetail, Projects } from "./projects";
 import { ReleaseWizard } from "./release-wizard";
+import { SiteCopyright, SiteSettingsPanel } from "./site-settings";
 import { Brand, Empty, Field, Loading, Problem } from "./ui";
 
 const navigation = [
@@ -34,13 +36,14 @@ const navigation = [
 
 const themes = ["system", "light", "dark"] as const;
 type Theme = typeof themes[number];
+const siteSettingsKey = ["site-settings"] as const;
 
 const credentials = z.object({
   email: z.string().trim().pipe(z.email({ error: "请输入有效的邮箱地址。" }).max(200)),
   password: z.string().min(1, "请输入密码。").max(128, "密码最多 128 个字符。"),
 });
 
-function Login({ onSuccess }: { onSuccess(session: Session): void }) {
+function Login({ settings, onSuccess }: { settings: SiteSettings; onSuccess(session: Session): void }) {
   const { register, handleSubmit, setError, formState: { errors, isSubmitting } } = useForm<z.input<typeof credentials>, unknown, z.output<typeof credentials>>({
     resolver: zodResolver(credentials),
     defaultValues: { email: "", password: "" },
@@ -51,7 +54,7 @@ function Login({ onSuccess }: { onSuccess(session: Session): void }) {
   });
   return <main className="login">
     <div className="login-main">
-      <Brand large />
+      <Brand large settings={settings} />
       <div className="login-form-wrap">
         <h1>登录工作台</h1>
         <p>管理你的静态站点、版本和托管目标。</p>
@@ -62,7 +65,7 @@ function Login({ onSuccess }: { onSuccess(session: Session): void }) {
           <Button variant="primary" type="submit" className="login-submit" disabled={isSubmitting}>{isSubmitting ? "登录中…" : "登录"}<ArrowRight size={17} /></Button>
         </form>
       </div>
-      <small className="login-footer">© {new Date().getFullYear()} 五六零人工智能</small>
+      <SiteCopyright className="login-footer" text={settings.copyrightText} />
     </div>
     <div className="login-art" aria-hidden="true">
       <div className="art-label"><Command size={16} /> STATIC DEPLOY</div>
@@ -72,10 +75,12 @@ function Login({ onSuccess }: { onSuccess(session: Session): void }) {
   </main>;
 }
 
-export function Workbench() {
+export function Workbench({ initialSiteSettings }: { initialSiteSettings: SiteSettings }) {
   const router = useRouter();
   const queryClient = useQueryClient();
   const pathname = usePathname();
+  const siteSettings = useResource(siteSettingsKey, signal => api<SiteSettings>(siteSettingsPath, undefined, { signal }));
+  const settings = siteSettings.data ?? initialSiteSettings;
   const [session, setSession] = useState<Session | null | undefined>(undefined);
   const [sessionError, setSessionError] = useState("");
   const [workspaceId, setWorkspaceId] = useState("");
@@ -125,15 +130,25 @@ export function Workbench() {
     try {
       await api("/auth/logout", workspace?.id, { method: "POST" });
       queryClient.clear();
+      if (siteSettings.data) queryClient.setQueryData(siteSettingsKey, siteSettings.data);
       setSession(null);
       router.replace("/");
     } catch (error) { setLogoutError(errorText(error)); }
     finally { setLogoutBusy(false); }
   }
 
-  if (session === undefined) return <main className="loading-screen"><Brand large />{sessionError ? <Problem message={sessionError} retry={() => void refreshSession()} /> : <Loading label="正在连接工作台" />}</main>;
-  if (session === null) return <Login onSuccess={setSession} />;
-  if (!workspace) return <main className="loading-screen"><Brand large /><Empty title="暂无可用工作空间" description="请联系管理员加入工作空间。" action={<button className="button secondary" onClick={() => void logout()} disabled={logoutBusy}>退出登录</button>} /><Problem message={logoutError} /></main>;
+  const documentTitle = <title>{settings.title}</title>;
+  if (session === undefined) return <>{documentTitle}<main className="loading-screen"><Brand large settings={settings} />{sessionError ? <Problem message={sessionError} retry={() => void refreshSession()} /> : <Loading label="正在连接工作台" />}</main></>;
+  if (session === null) return <>{documentTitle}<Login settings={settings} onSuccess={setSession} /></>;
+  const siteSettingsPanel = session.user.globalAdmin && <SiteSettingsPanel settings={siteSettings.data} error={siteSettings.error} reload={siteSettings.reload}
+    onSaved={value => queryClient.setQueryData(siteSettingsKey, value)} />;
+  if (!workspace) return <>{documentTitle}<main className="loading-screen">
+    <Brand large settings={settings} />
+    <Empty title="暂无可用工作空间" description="请联系管理员加入工作空间。" action={<button className="button secondary" onClick={() => void logout()} disabled={logoutBusy}>退出登录</button>} />
+    <Problem message={logoutError} />
+    {siteSettingsPanel}
+    <SiteCopyright className="login-footer" text={settings.copyrightText} />
+  </main></>;
 
   let screen;
   switch (parts[0]) {
@@ -147,14 +162,14 @@ export function Workbench() {
     case "accounts": screen = <Accounts workspace={workspace} />; break;
     case "team": screen = <Team workspace={workspace} />; break;
     case "developer": screen = <Developer workspace={workspace} />; break;
-    case "settings": screen = <Settings workspace={workspace} theme={theme} onTheme={pickTheme} />; break;
+    case "settings": screen = <Settings workspace={workspace} theme={theme} onTheme={pickTheme} siteSettings={siteSettingsPanel} />; break;
     default: screen = <Empty title="页面不存在" action={<Link className="button secondary" href="/">返回概览</Link>} />;
   }
 
-  return <div className="shell">
+  return <>{documentTitle}<div className="shell">
     <button type="button" aria-label="关闭导航" className={"menu-scrim " + (menuOpen ? "visible" : "")} onClick={() => setMenuOpen(false)} />
     <aside className={"sidebar " + (menuOpen ? "open" : "")}>
-      <Link href="/" className="brand-link" onClick={() => setMenuOpen(false)}><Brand /></Link>
+      <Link href="/" className="brand-link" onClick={() => setMenuOpen(false)}><Brand settings={settings} /></Link>
       <button className="icon-button mobile-dismiss" aria-label="关闭导航" onClick={() => setMenuOpen(false)}><X size={19} /></button>
       <label className="workspace-picker"><span className="workspace-icon">{workspace.name.slice(0, 1).toUpperCase()}</span><span><small>当前工作空间</small><strong>{workspace.name}</strong></span><ChevronDown size={16} />
         <select aria-label="切换工作空间" value={workspace.id} onChange={event => {
@@ -186,6 +201,7 @@ export function Workbench() {
         <Link href="/settings" className="icon-button" aria-label="工作空间设置" title="工作空间设置"><CircleUserRound size={20} /></Link>
       </div></header>
       <main className="content" id="main-content" key={workspace.id}>{logoutError && <Problem message={logoutError} />}{screen}</main>
+      <SiteCopyright className="console-footer" text={settings.copyrightText} />
     </div>
-  </div>;
+  </div></>;
 }

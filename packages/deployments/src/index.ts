@@ -2,12 +2,13 @@ import type { HostingProvider, Credentials } from '@560/provider-sdk';
 import { workers } from '@560/cloudflare-workers';
 import { pages } from '@560/cloudflare-pages';
 import { edgeone } from '@560/tencent-edgeone';
+import { vercel } from '@560/vercel';
 
 export { ProviderError } from '@560/provider-sdk';
 export type { HostingProvider, Credentials, DeployInput, RollbackInput, RemoteRelease, RemoteDomain } from '@560/provider-sdk';
 export * from './queue.ts';
 
-const active: HostingProvider[] = [workers, pages, edgeone];
+const active: HostingProvider[] = [workers, pages, edgeone, vercel];
 const labels: Record<string, string> = {
   'cloudflare-workers': 'Cloudflare Workers', 'cloudflare-pages': 'Cloudflare Pages', 'tencent-edgeone': '腾讯 EdgeOne Makers',
   netlify: 'Netlify', vercel: 'Vercel', 'github-pages': 'GitHub Pages', render: 'Render',

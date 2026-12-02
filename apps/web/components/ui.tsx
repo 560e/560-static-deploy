@@ -1,15 +1,20 @@
 "use client";
 
 import Link from "next/link";
-import { ArrowRight, ArrowUpRight, Cloud, CloudCog, ExternalLink, FileArchive, Globe2, LoaderCircle, PackageOpen, Plus, TriangleAlert, UploadCloud, X } from "lucide-react";
+import { ArrowRight, ArrowUpRight, Cloud, CloudCog, ExternalLink, FileArchive, Globe2, LoaderCircle, PackageOpen, Plus, Triangle, TriangleAlert, UploadCloud, X } from "lucide-react";
 import type { ComponentType, ReactNode } from "react";
 import { useId, useRef, useState } from "react";
+import type { SiteSettings } from "../../../packages/site-settings";
 import { errorText, packDirectory } from "../lib/api";
 import { formatBytes, providerNames, statusNames, webUrl, type ProviderId } from "../lib/models";
 import { Button } from "./button";
 
-export function Brand({ large = false }: { large?: boolean }) {
-  return <div className={large ? "brand brand-large" : "brand"}><span className="brand-mark" aria-hidden="true"><PackageOpen strokeWidth={2.15} /></span><span><strong>五六零静态发布</strong><small>Static Deploy</small></span></div>;
+export function Brand({ large = false, settings }: { large?: boolean; settings: SiteSettings }) {
+  const { title, subtitle } = settings;
+  return <div className={large ? "brand brand-large" : "brand"}>
+    <span className="brand-mark" aria-hidden="true"><PackageOpen strokeWidth={2.15} /></span>
+    <span><strong title={title}>{title}</strong>{subtitle && <small title={subtitle}>{subtitle}</small>}</span>
+  </div>;
 }
 
 export function Header({ title, description, actions, eyebrow }: { title: string; description?: string; actions?: ReactNode; eyebrow?: ReactNode }) {
@@ -49,8 +54,9 @@ export function Status({ value, fallback = "待验证" }: { value?: string | nul
 
 export function ProviderMark({ provider }: { provider?: ProviderId }) {
   const isEdge = provider === "tencent-edgeone";
-  const Icon = isEdge ? Globe2 : provider === "cloudflare-workers" ? CloudCog : Cloud;
-  return <span className={"provider-mark " + (isEdge ? "edge" : provider ? "cloud" : "")} aria-hidden="true"><Icon size={18} strokeWidth={1.8} /></span>;
+  const isVercel = provider === "vercel";
+  const Icon = isVercel ? Triangle : isEdge ? Globe2 : provider === "cloudflare-workers" ? CloudCog : Cloud;
+  return <span className={"provider-mark " + (isEdge ? "edge" : provider && !isVercel ? "cloud" : "")} aria-hidden="true"><Icon size={18} strokeWidth={1.8} /></span>;
 }
 
 export function ProviderLabel({ provider }: { provider?: ProviderId }) {

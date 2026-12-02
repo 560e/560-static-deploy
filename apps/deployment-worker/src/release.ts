@@ -11,7 +11,8 @@ import { getProvider, providerCredentials, ProviderError, needsExternalReconcili
 const leaseMs = 90000;
 const maxAttempts = 12;
 const publicSuffixes: Record<string, string[]> = {
-  'cloudflare-workers': ['.workers.dev'], 'cloudflare-pages': ['.pages.dev'], 'tencent-edgeone': ['.edgeone.site', '.edgeone.cool'],
+  'cloudflare-workers': ['.workers.dev'], 'cloudflare-pages': ['.pages.dev'],
+  'tencent-edgeone': ['.edgeone.site', '.edgeone.cool', '.edgeone.app'], vercel: ['.vercel.app'],
 };
 
 export class DeploymentRunner {
@@ -133,11 +134,21 @@ export class DeploymentRunner {
       }
       await this.log(id, leaseToken, 'VERIFYING', '远程发布已确认，验证站点 HTTPS 与入口内容');
       const origin = this.accessUrl(release.verificationUrl ?? release.url ?? release.previewUrl, deployment.provider, allowedHosts);
-      if (!origin || !await this.verifyEntry(origin, entry.sha256, entry.size)) {
+      let verified = origin && await this.verifyEntry(origin, entry.sha256, entry.size) ? origin : undefined;
+      if (!verified && deployment.mode === 'PRODUCTION') {
+        for (const host of allowedHosts) {
+          const custom = this.accessUrl(`https://${host}`, deployment.provider, allowedHosts);
+          if (custom && custom.href !== origin?.href && await this.verifyEntry(custom, entry.sha256, entry.size)) {
+            verified = custom;
+            break;
+          }
+        }
+      }
+      if (!verified) {
         await this.advance(id, leaseToken, delay ? 'VERIFYING' : 'UNKNOWN', 'HTTP_VERIFICATION_PENDING', delay);
         return;
       }
-      const url = this.durableUrl(release.url, deployment.provider, allowedHosts);
+      const url = this.durableUrl(verified === origin ? release.url : verified.href, deployment.provider, allowedHosts);
       const previewUrl = this.durableUrl(release.previewUrl, deployment.provider, allowedHosts);
       await this.success(id, leaseToken, url, previewUrl);
     } catch (error) {

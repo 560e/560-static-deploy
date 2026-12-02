@@ -237,6 +237,9 @@ importers:
       '@560/tencent-edgeone':
         specifier: workspace:*
         version: link:../providers/tencent-edgeone
+      '@560/vercel':
+        specifier: workspace:*
+        version: link:../providers/vercel
       bullmq:
         specifier: 5.81.6
         version: 5.81.6
@@ -275,6 +278,12 @@ importers:
       jszip:
         specifier: 3.10.1
         version: 3.10.1
+
+  packages/providers/vercel:
+    dependencies:
+      '@560/provider-sdk':
+        specifier: workspace:*
+        version: link:../../provider-sdk
 
   packages/security:
     dependencies:

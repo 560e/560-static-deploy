@@ -31,6 +31,12 @@
 - 每个适配器声明运行时可用的能力。API 将其与用户权限、远程项目来源和账户条件合并。相关动作必须在服务端重新鉴权。Web、CLI 与 MCP 读取同一能力映射。
 - 发布输入包含内部部署 ID、关联标记、远程项目引用、已校验静态产物、路由和环境。返回值分开建模发布状态、远程部署/版本 ID、可访问地址类别、到期信息和安全错误码。统一错误分类包括权限不足、限流、输入拒绝、远程不存在、临时网络错误和已发起但结果未知。
 
+## Vercel 实现约束
+
+- 在托管账户中保存团队级 Access Token 和 `team_` 开头的 Vercel Team ID。发布服务使用受控的 Build Output v3 配置和已校验的静态文件，通过 API 上传产物并创建部署。上传的 HTML、CSS 和浏览器脚本以静态文件提供访问。 [Vercel REST API](https://vercel.com/docs/rest-api) · [Build Output 静态文件](https://vercel.com/docs/build-output-api/primitives#static-files)
+- 新目标使用平台创建的静态项目。支持生产、预览、历史和通过重发历史静态版本回滚。生产发布核对实际绑定到部署的 `vercel.app` 地址，再验证 HTTPS 入口内容。访问保护照团队设置生效。 [部署保护](https://vercel.com/docs/deployment-protection)
+- 自定义域名使用 Vercel 返回的推荐 A、CNAME 和验证 TXT 记录。域名绑定及 DNS 自动配置按工作空间授权。 [自定义域名](https://vercel.com/docs/domains/set-up-custom-domain)
+
 ## EdgeOne 实现约束
 
 - `Makers({ token, region, timeout, retries })` 接受中国站或国际站 Token。加速区域是独立的 `ProjectArea`，取值 `mainland`、`overseas` 或 `global`。SDK `MakersOptions` 不含 `workspaceId`，工作空间字段先作为元数据保留。两个站点的 Token 和 workspace 作用范围均需实测。 [SDK 概览](https://pages.edgeone.ai/document/sdk-overview) · [项目操作](https://pages.edgeone.ai/zh/document/sdk-project-operations)
@@ -41,4 +47,4 @@
 ## 配额与预留
 
 - 指标来源为服务商 API、管理员配置、平台统计或未知。限制政策按时点和套餐更新，不能把官方文档中的套餐总上限当成某个账户当前可用余额。共享账户的商业适用范围以生效条款及账户授权为准。 [Workers 限制](https://developers.cloudflare.com/workers/platform/limits/) · [Pages 限制](https://developers.cloudflare.com/pages/platform/limits/)
-- `netlify`、`vercel`、`github-pages`、`render`、`firebase-hosting`、`sftp-hosting`、`custom-provider` 为保留 ID，显示「暂未开放」。Mock Provider 仅在开发与测试配置启用，标识为模拟，发布结果与正式环境隔离。
+- `netlify`、`github-pages`、`render`、`firebase-hosting`、`sftp-hosting`、`custom-provider` 为保留 ID，显示「暂未开放」。Mock Provider 仅在开发与测试配置启用，标识为模拟，发布结果与正式环境隔离。

@@ -53,7 +53,7 @@ async function uploadProject(makers: Makers, id: string, name?: string) {
 }
 
 function allowedTemporaryHost(host: string) {
-  return host.endsWith(".edgeone.site") || host.endsWith(".edgeone.cool");
+  return [".edgeone.site", ".edgeone.cool", ".edgeone.app"].some((suffix) => host.endsWith(suffix));
 }
 
 function statusOf(status: string | undefined): RemoteStatus {

@@ -3,10 +3,18 @@
 import { AdminOperations } from "./admin-operations";
 
 import { Activity, BookOpen, CheckCircle2, Cloud, Code2, Copy, Eye, EyeOff, HardDrive, KeyRound, Monitor, Moon, Plus, Server, Settings2, ShieldCheck, Sun, Terminal, Trash2, UsersRound, X } from "lucide-react";
-import { type FormEvent, useCallback, useState } from "react";
+import { type FormEvent, type ReactNode, useCallback, useState } from "react";
 import { api, errorText, items, useResource } from "../lib/api";
 import { canAdmin, formatBytes, formatDate, providerNames, roleNames, type Account, type ApiToken, type Member, type Provider, type ProviderId, type Stats, type Workspace } from "../lib/models";
 import { Empty, Field, Header, Loading, Problem, ProviderMark, SectionHead, Status } from "./ui";
+
+function accountIdField(provider: ProviderId) {
+  return provider === "vercel" ? {
+    label: "Vercel Team ID", pattern: "team_[A-Za-z0-9]{6,64}", placeholder: "输入以 team_ 开头的团队标识",
+  } : {
+    label: "Cloudflare Account ID", pattern: "[a-fA-F0-9]{32}", placeholder: "输入 32 位 Cloudflare 账户标识",
+  };
+}
 
 function AccountTokenField({ replacement = false }: { replacement?: boolean }) {
   const [reveal, setReveal] = useState(false);
@@ -36,6 +44,7 @@ export function Accounts({ workspace }: { workspace: Workspace }) {
   const available = providers.filter(item => item.available !== false);
   const selectedProvider = available.some(item => item.id === provider) ? provider : available[0]?.id ?? provider;
   const edgeOne = selectedProvider === "tencent-edgeone";
+  const createIdField = accountIdField(selectedProvider);
 
   function open(accountId: string, mode: "view" | "edit") {
     setShow(false); setFailure(""); setSuccess("");
@@ -59,7 +68,8 @@ export function Accounts({ workspace }: { workspace: Workspace }) {
     const fields = new FormData(event.currentTarget);
     const name = String(fields.get("name")).trim();
     const token = String(fields.get("token") ?? "").trim();
-    const accountId = String(fields.get("accountId") ?? "").trim().toLowerCase();
+    const identifier = String(fields.get("accountId") ?? "").trim();
+    const accountId = account.provider === "vercel" ? identifier : identifier.toLowerCase();
     setFailure(""); setSuccess(""); setBusy("edit");
     try {
       await api<Account>("/provider-accounts/" + account.id, id, { method: "PATCH", body: {
@@ -97,7 +107,7 @@ export function Accounts({ workspace }: { workspace: Workspace }) {
           <Field label="账户名称"><input name="name" required maxLength={100} placeholder="例如 团队测试账户" /></Field>
         </div>
         {edgeOne ? <div className="form-columns"><Field label="账户区域"><select name="region"><option value="global">国际站</option><option value="china">中国站</option></select></Field><Field label="加速区域"><select name="area"><option value="global">全球</option><option value="overseas">中国大陆以外</option><option value="mainland">中国大陆</option></select></Field></div> :
-          <Field label="Cloudflare Account ID"><input name="accountId" required pattern="[a-fA-F0-9]{32}" placeholder="输入 32 位 Cloudflare 账户标识" autoComplete="off" /></Field>}
+          <Field key={createIdField.label} label={createIdField.label}><input name="accountId" required pattern={createIdField.pattern} placeholder={createIdField.placeholder} autoComplete="off" /></Field>}
         <AccountTokenField />
         {!available.length && <p className="muted">当前没有可配置的托管平台。</p>}
         <div className="inline-actions"><button className="button primary" disabled={Boolean(busy) || !available.length}>保存账户</button><button className="button ghost" type="button" disabled={Boolean(busy)} onClick={() => { setShow(false); setFailure(""); }}>取消</button></div>
@@ -110,7 +120,8 @@ export function Accounts({ workspace }: { workspace: Workspace }) {
         const checked = account.checkedAt ?? account.lastCheckedAt;
         const masked = account.credential?.masked ?? account.credentialMask ?? account.tokenMask ?? account.maskedToken;
         const isEdgeOne = account.provider === "tencent-edgeone";
-        const editableId = !account.sourceAccountId && account._count?.targets === 0;
+        const editableId = account.accountIdEditable ?? (!account.sourceAccountId && account._count?.targets === 0);
+        const idField = accountIdField(account.provider);
         return <div key={account.id}>
           <div className="account-row">
             <ProviderMark provider={account.provider} /><span><strong>{account.name}</strong><small>{providerNames[account.provider]} {masked}</small></span>
@@ -131,7 +142,7 @@ export function Accounts({ workspace }: { workspace: Workspace }) {
               {isEdgeOne ? <>
                 <div><dt>账户区域</dt><dd>{account.region === "china" ? "中国站" : "国际站"}</dd></div>
                 <div><dt>加速区域</dt><dd>{account.area === "mainland" ? "中国大陆" : account.area === "overseas" ? "中国大陆以外" : "全球"}</dd></div>
-              </> : <div><dt>Cloudflare Account ID</dt><dd><code>{account.accountId ?? "—"}</code></dd></div>}
+              </> : <div><dt>{idField.label}</dt><dd><code>{account.accountId ?? "—"}</code></dd></div>}
               <div><dt>API Token</dt><dd>{masked ?? "—"}</dd></div>
               <div><dt>连接状态</dt><dd><Status value={status} /></dd></div>
               <div><dt>上次验证</dt><dd>{formatDate(checked)}</dd></div>
@@ -141,8 +152,8 @@ export function Accounts({ workspace }: { workspace: Workspace }) {
             <SectionHead title="编辑托管账户" />
             <form className="stack" onSubmit={event => void update(event, account)}>
               <Field label="账户名称"><input name="name" defaultValue={account.name} required maxLength={100} /></Field>
-              {!isEdgeOne && <Field label="Cloudflare Account ID" help={editableId ? "修改后请重新验证连接。" : "该账户保留现有账户标识。"}>
-                <input name="accountId" defaultValue={account.accountId ?? ""} required pattern="[a-fA-F0-9]{32}" disabled={!editableId} autoComplete="off" />
+              {!isEdgeOne && <Field label={idField.label} help={editableId ? "修改后请重新验证连接。" : "该账户保留现有账户标识。"}>
+                <input name="accountId" defaultValue={account.accountId ?? ""} required pattern={idField.pattern} disabled={!editableId} autoComplete="off" />
               </Field>}
               {account.sourceAccountId ? <p className="muted">共享账户的令牌由账户所有者维护。</p> : <AccountTokenField replacement />}
               <Problem message={failure} />
@@ -251,13 +262,14 @@ export function Developer({ workspace }: { workspace: Workspace }) {
 }
 
 type Theme = "system" | "light" | "dark";
-export function Settings({ workspace, theme, onTheme }: { workspace: Workspace; theme: Theme; onTheme(value: Theme): void }) {
+export function Settings({ workspace, theme, onTheme, siteSettings }: { workspace: Workspace; theme: Theme; onTheme(value: Theme): void; siteSettings?: ReactNode }) {
   const id = workspace.id;
   const load = useCallback((signal: AbortSignal) => api<Stats>("/system/stats", id, { signal }), [id]);
   const result = useResource(["settings", id], load);
   const themes = [{ id: "system", label: "跟随系统", icon: Monitor }, { id: "light", label: "浅色", icon: Sun }, { id: "dark", label: "深色", icon: Moon }] as const;
   return <>
     <Header title="系统设置" description="查看工作空间信息、资源用量并调整显示偏好。" />
+    {siteSettings}
     <section className="panel form-panel"><SectionHead title="工作空间" action={<ShieldCheck size={20} />} /><dl className="info-grid"><div><dt>工作空间名称</dt><dd>{workspace.name}</dd></div><div><dt>当前角色</dt><dd>{roleNames[workspace.role] ?? workspace.role}</dd></div><div><dt>工作空间 ID</dt><dd><code>{workspace.id}</code></dd></div></dl></section>
     <section className="panel form-panel"><SectionHead title="外观" action={<Settings2 size={20} />} /><div className="theme-options" role="group" aria-label="显示主题">{themes.map(({ id, label, icon: Icon }) => <button className={"theme-option" + (theme === id ? " active" : "")} key={id} aria-pressed={theme === id} onClick={() => onTheme(id)}><Icon size={22} /><strong>{label}</strong></button>)}</div></section>
     <section className="panel form-panel"><SectionHead title="资源用量" /><Problem message={result.error} retry={result.reload} />{result.loading && !result.data ? <Loading /> : result.data && <dl className="info-grid"><div><dt><HardDrive size={16} />产物存储</dt><dd>{formatBytes(result.data.storageBytes)}</dd></div><div><dt><Server size={16} />可用托管平台</dt><dd>{result.data.providers ?? "—"}</dd></div><div><dt><Activity size={16} />发布成功率</dt><dd>{result.data.successRate != null ? new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 1 }).format(result.data.successRate) + "%" : "—"}</dd></div></dl>}</section>

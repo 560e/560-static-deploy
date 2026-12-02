@@ -3,11 +3,13 @@ import type { Request, Response } from 'express';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { getProvider, heartbeatKey, providerCatalog, providerCredentials, type RemoteDomain } from '@560/deployments';
-import { credentialContext, opaqueToken, passwordHash, publicHttps, publicUrl, scopes, tokenHash } from '@560/security';
+import { credentialContext, opaqueToken, passwordHash, publicUrl, scopes, tokenHash } from '@560/security';
+import type { ManifestV1 } from '@560/validation';
 import { APP, ApiContext, type Identity } from './context.ts';
 import { ApiError, email, missing, name, page, pageQuery, paginated, parse, safePassword, slug, uuid } from './common.ts';
 import { accountIn, projectIn } from './project-accounts.controller.ts';
 import { targetIn } from './deployments.controller.ts';
+import { applyManagedDns, dnsZoneKey, managedDnsZone, preflightPagesDns, publicManagedDnsZones, verifyDomainHttps } from './managed-dns.ts';
 
 const role = z.enum(['ADMIN', 'DEVELOPER', 'MEMBER', 'VIEWER']);
 const tokenView = { id: true, name: true, prefix: true, scopes: true, expiresAt: true, revokedAt: true, createdAt: true } as const;
@@ -171,6 +173,12 @@ export class ManagementController {
     return { items: await this.ctx.db.domain.findMany({ where: { targetId: id, workspaceId: actor.workspaceId }, orderBy: { createdAt: 'asc' } }) };
   }
 
+  @Get('dns-zones')
+  async dnsZones(@Req() request: Request) {
+    const actor = await this.ctx.identity(request, 'domains:read');
+    return { items: publicManagedDnsZones(actor.workspaceId) };
+  }
+
   private async domainContext(actor: Identity, targetId: string) {
     const target = await targetIn(this.ctx, actor, targetId);
     const account = await accountIn(this.ctx, actor, target.accountId);
@@ -182,27 +190,69 @@ export class ManagementController {
   @Post('targets/:id/domains')
   async bindDomain(@Req() request: Request, @Param('id') targetId: string, @Body() body: unknown) {
     const actor = await this.ctx.identity(request, 'domains:write');
-    const input = parse(z.object({ hostname, zoneId: z.string().regex(/^[a-f0-9]{32}$/i).optional() }), body);
+    const input = parse(z.object({
+      hostname, zoneId: z.string().regex(/^[a-f0-9]{32}$/i).optional(),
+      dnsZoneId: dnsZoneKey.optional(), confirmHostname: z.string().max(253).optional(),
+    }), body);
+    if (input.dnsZoneId && input.confirmHostname !== input.hostname) {
+      throw new ApiError(400, 'DNS_CONFIRMATION_REQUIRED', '请完整输入要自动配置的域名');
+    }
     const { provider, target, remoteProjectId, credentials } = await this.domainContext(actor, targetId);
     if (!provider.bindDomain) throw new ApiError(409, 'NOT_SUPPORTED', '该托管服务暂不支持域名绑定');
+    const zone = input.dnsZoneId ? managedDnsZone(actor.workspaceId, input.dnsZoneId, input.hostname, provider.id) : undefined;
+    const nativeZoneId = zone?.provider === 'cloudflare-native' ? zone.zoneId : undefined;
+    if (zone && input.zoneId && input.zoneId.toLowerCase() !== nativeZoneId?.toLowerCase()) {
+      throw new ApiError(400, 'DNS_ZONE_MISMATCH', '请使用所选的托管 DNS 区域');
+    }
     const found = await this.ctx.db.domain.findUnique({ where: { hostname: input.hostname } });
-    if (found) {
-      if (found.workspaceId === actor.workspaceId && found.targetId === targetId) return found;
+    if (found && (found.workspaceId !== actor.workspaceId || found.targetId !== targetId)) {
       throw new ApiError(409, 'DOMAIN_CONFLICT', '域名已被管理');
     }
-    const row = await this.ctx.db.domain.create({ data: { workspaceId: actor.workspaceId, targetId, hostname: input.hostname } });
+    if (found && !zone) return found;
+    if (!found && zone?.provider === 'cloudflare' && provider.id === 'cloudflare-pages') {
+      await preflightPagesDns(zone, input.hostname, target.url);
+    }
+    const row = found ?? await this.ctx.db.domain.create({ data: { workspaceId: actor.workspaceId, targetId, hostname: input.hostname } });
+    let result: RemoteDomain;
+    if (found) {
+      const current = row.remoteId ? { id: row.remoteId, hostname: row.hostname, status: 'UNKNOWN' as const } :
+        (await provider.listDomains?.(credentials, remoteProjectId, target.name))?.find(candidate => candidate.hostname === row.hostname);
+      if (!current) throw new ApiError(409, 'DOMAIN_RECONCILIATION_REQUIRED', '尚未确认这次托管绑定，请先核对托管服务的域名状态');
+      result = provider.verifyDomain ? await provider.verifyDomain(credentials, remoteProjectId, current, target.name) : current;
+    } else {
+      try {
+        result = await provider.bindDomain(credentials, remoteProjectId, input.hostname, { zoneId: nativeZoneId ?? input.zoneId, name: target.name });
+        if (!result.id || result.hostname !== row.hostname) throw new ApiError(502, 'DOMAIN_BIND_UNKNOWN', '托管服务未确认目标域名');
+      } catch (error) {
+        await this.ctx.db.domain.update({ where: { id: row.id }, data: { status: 'UNKNOWN' } });
+        await this.ctx.audit(actor, request, 'domain.bind-unknown', row.id);
+        throw error;
+      }
+    }
+    if (!result.id || result.hostname !== row.hostname || (row.remoteId && result.id !== row.remoteId)) {
+      throw new ApiError(409, 'DOMAIN_RECONCILIATION_REQUIRED', '托管服务返回的域名与已有记录不一致');
+    }
+    const saved = await this.ctx.db.domain.update({
+      where: { id: row.id }, data: { remoteId: result.id, status: result.status, records: result.dns },
+    });
+    if (!found) await this.ctx.audit(actor, request, 'domain.bind', row.id);
+    if (!zone) return saved;
+    if (zone.provider === 'cloudflare-native') return { ...saved, dnsAutomation: { status: 'NATIVE' as const } };
     try {
-      const result = await provider.bindDomain(credentials, remoteProjectId, input.hostname, { zoneId: input.zoneId, name: target.name });
-      const saved = await this.ctx.db.domain.update({
-        where: { id: row.id }, data: { remoteId: result.id, status: result.status, records: result.dns },
-      });
-      await this.ctx.audit(actor, request, 'domain.bind', row.id);
-      return saved;
+      await applyManagedDns(zone, row.hostname, result.dns, { vercel: provider.id === 'vercel' });
     } catch (error) {
-      await this.ctx.db.domain.update({ where: { id: row.id }, data: { status: 'UNKNOWN' } });
-      await this.ctx.audit(actor, request, 'domain.bind-unknown', row.id);
+      await this.ctx.db.domain.update({
+        where: { id: row.id },
+        data: { dnsStatus: error instanceof ApiError && error.code === 'DNS_WRITE_UNKNOWN' ? 'UNKNOWN' : 'PENDING' },
+      });
+      await this.ctx.audit(actor, request, 'domain.dns-pending', row.id);
       throw error;
     }
+    const updated = await this.ctx.db.domain.update({
+      where: { id: row.id }, data: { dnsStatus: result.status === 'ACTIVE' ? 'ACTIVE' : 'PENDING' },
+    });
+    await this.ctx.audit(actor, request, 'domain.dns-applied', row.id);
+    return { ...updated, dnsAutomation: { status: 'APPLIED' as const } };
   }
 
   private async domainRow(actor: Identity, id: string) {
@@ -220,12 +270,20 @@ export class ManagementController {
       (await provider.listDomains?.(credentials, remoteProjectId, target.name))?.find(candidate => candidate.hostname === row.hostname);
     if (!current || !provider.verifyDomain) throw new ApiError(409, 'VERIFY_UNAVAILABLE', '暂未找到可验证的远程域名');
     const result = await provider.verifyDomain(credentials, remoteProjectId, current, target.name);
+    if (!result.id || result.hostname !== row.hostname || result.id !== current.id) {
+      throw new ApiError(409, 'DOMAIN_RECONCILIATION_REQUIRED', '托管服务返回的域名与已有记录不一致');
+    }
     let tlsStatus = 'UNKNOWN';
     if (result.status === 'ACTIVE') {
-      try {
-        await publicHttps(publicUrl('https://' + row.hostname), { method: 'HEAD', maxBytes: 0 });
-        tlsStatus = 'ACTIVE';
-      } catch { tlsStatus = 'PENDING'; }
+      const version = target.currentVersionId ? await this.ctx.db.projectVersion.findFirst({
+        where: { id: target.currentVersionId, workspaceId: actor.workspaceId, projectId: target.projectId },
+        select: { artifact: { select: { manifest: true } } },
+      }) : undefined;
+      const manifest = version?.artifact.manifest as ManifestV1 | undefined;
+      const entry = manifest?.schemaVersion === 1 && Array.isArray(manifest.files) ?
+        manifest.files.find(file => file.path === manifest.entrypoint) : undefined;
+      const available = (!target.currentVersionId || entry) && await verifyDomainHttps(row.hostname, entry);
+      tlsStatus = available ? 'ACTIVE' : 'PENDING';
     }
     return this.ctx.db.domain.update({
       where: { id }, data: {

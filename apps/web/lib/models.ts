@@ -1,6 +1,6 @@
 export type Workspace = { id: string; name: string; role: string };
-export type Session = { user: { id: string; email: string; name?: string }; workspaces: Workspace[] };
-export type ProviderId = "cloudflare-workers" | "cloudflare-pages" | "tencent-edgeone";
+export type Session = { user: { id: string; email: string; name?: string; globalAdmin: boolean }; workspaces: Workspace[] };
+export type ProviderId = "cloudflare-workers" | "cloudflare-pages" | "tencent-edgeone" | "vercel";
 export type Routing = "STATIC" | "SPA";
 export type Project = {
   id: string; name: string; slug: string; description?: string | null; routing: Routing; archivedAt?: string | null;
@@ -9,7 +9,7 @@ export type Project = {
 };
 export type Provider = { id: ProviderId; name: string; available: boolean; capabilities?: Record<string, unknown> };
 export type Account = {
-  id: string; provider: ProviderId; name: string; accountId?: string; region?: string; area?: string;
+  id: string; provider: ProviderId; name: string; accountId?: string; accountIdEditable?: boolean; region?: string; area?: string;
   credentialMask?: string; tokenMask?: string; maskedToken?: string; status?: string; connection?: string;
   credential?: { masked?: string }; enabled?: boolean; createdAt?: string;
   lastCheckedAt?: string; checkedAt?: string; sourceAccountId?: string | null; _count?: { targets: number };
@@ -40,7 +40,8 @@ export type ApiToken = { id: string; name: string; scopes: string[]; token?: str
 export const providerNames: Record<ProviderId, string> = {
   "cloudflare-workers": "Cloudflare Workers",
   "cloudflare-pages": "Cloudflare Pages",
-  "tencent-edgeone": "腾讯云 EdgeOne"
+  "tencent-edgeone": "腾讯云 EdgeOne",
+  vercel: "Vercel"
 };
 
 export const statusNames: Record<string, string> = {

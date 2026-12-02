@@ -125,44 +125,99 @@ function ProjectSettings({ workspace, project, reload }: { workspace: Workspace;
   </>;
 }
 
+const dnsProviderNames = { cloudflare: "Cloudflare DNS", aliyun: "阿里云 DNS" };
+type DnsZone = { id: string; provider: keyof typeof dnsProviderNames; zone: string };
+
 function TargetDomains({ workspace, target }: { workspace: Workspace; target: Target }) {
   const path = "/targets/" + target.id + "/domains";
   const load = useCallback((signal: AbortSignal) => items<Domain>(path, workspace.id, signal), [path, workspace.id]);
   const { data, error, loading, reload } = useResource(["domains", workspace.id, target.id], load);
+  const canBind = canAdmin(workspace) && Boolean(target.remoteProjectId);
+  const workersDomain = target.provider === "cloudflare-workers";
+  const pagesDomain = target.provider === "cloudflare-pages";
+  const managedDnsAvailable = canBind && (workersDomain || pagesDomain || target.provider === "vercel");
+  const loadZones = useCallback(async (signal: AbortSignal) => managedDnsAvailable ? items<DnsZone>("/dns-zones", workspace.id, signal) : [], [managedDnsAvailable, workspace.id]);
+  const zones = useResource([managedDnsAvailable ? "dns-zones" : "dns-zones-unavailable", workspace.id], loadZones);
   const [hostname, setHostname] = useState("");
   const [zoneId, setZoneId] = useState("");
+  const [selectedDnsZoneId, setSelectedDnsZoneId] = useState("");
   const [confirmBind, setConfirmBind] = useState(false);
   const [failure, setFailure] = useState("");
+  const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState("");
   const [pendingDelete, setPendingDelete] = useState("");
+  const canonicalHostname = hostname.trim().toLowerCase();
+  const matchingZones = (zones.data ?? []).filter(zone => {
+    if (workersDomain && zone.provider !== "cloudflare") return false;
+    const root = zone.zone.toLowerCase();
+    return canonicalHostname.endsWith("." + root) || (!pagesDomain && canonicalHostname === root);
+  });
+  const dnsZone = matchingZones.find(zone => zone.id === selectedDnsZoneId);
+  const selectionUnavailable = Boolean(selectedDnsZoneId && !dnsZone);
+  const nativeZoneIdRequired = workersDomain && !dnsZone;
+  const configuringExistingDomain = Boolean(dnsZone && data?.some(domain => domain.hostname === canonicalHostname));
+
   async function mutate(pending: string, path: string, method: string, body?: unknown) {
-    setBusy(pending); setFailure("");
+    setBusy(pending); setFailure(""); setNotice("");
     try {
-      await api(path, workspace.id, { method, body });
-      if (pending === "add") { setHostname(""); setZoneId(""); setConfirmBind(false); }
+      const response = await api<{ dnsAutomation?: { status: "APPLIED" | "NATIVE" } } | undefined>(path, workspace.id, { method, body });
+      if (pending === "add") {
+        setHostname(""); setZoneId(""); setSelectedDnsZoneId(""); setConfirmBind(false);
+        if (response?.dnsAutomation?.status === "APPLIED") setNotice("DNS 服务商已确认记录。可以继续验证域名与 HTTPS。");
+        if (response?.dnsAutomation?.status === "NATIVE") setNotice("Cloudflare 已接收域名配置。可以继续验证域名与 HTTPS。");
+      }
       setPendingDelete("");
       reload();
-    } catch (error) { setFailure(errorText(error)); }
+    } catch (error) {
+      setFailure(errorText(error));
+      if (pending === "add") reload();
+    }
     finally { setBusy(""); }
+  }
+
+  function bind() {
+    if (selectionUnavailable) return;
+    void mutate("add", path, "POST", {
+      hostname: canonicalHostname,
+      ...(nativeZoneIdRequired && { zoneId: zoneId.trim() }),
+      ...(dnsZone && { dnsZoneId: dnsZone.id, confirmHostname: canonicalHostname }),
+    });
   }
   return <section className="panel form-panel">
     <SectionHead title={target.name ?? "托管目标"} action={<ProviderLabel provider={target.provider} />} />
     {target.url && <p><External url={target.url} /></p>}
     {loading && !data ? <Loading /> : data?.length ? <div className="detail-list">{data.map(domain => <div className="domain-row" key={domain.id}>
-      <span className="item-icon"><Globe2 size={17} /></span><span><strong>{domain.hostname}</strong><small>DNS {domain.dnsStatus ?? "—"} · TLS {domain.tlsStatus ?? "—"}</small>
+      <span className="item-icon"><Globe2 size={17} /></span><span><strong>{domain.status === "ACTIVE" && domain.tlsStatus === "ACTIVE" ? <External url={"https://" + domain.hostname + "/"} /> : domain.hostname}</strong><small>DNS {domain.dnsStatus ?? "—"} · TLS {domain.tlsStatus ?? "—"}</small>
       {Array.isArray(domain.records) && domain.records.map(record => <small key={record.type + record.name + record.value}><code>{record.type} {record.name} → {record.value}</code></small>)}</span><Status value={domain.status} />
       {canAdmin(workspace) && <div className="inline-actions"><button className="button secondary compact" disabled={Boolean(busy)} onClick={() => void mutate(domain.id, "/domains/" + domain.id + "/verify", "POST")}>验证</button>
       {pendingDelete === domain.id ? <><button className="button danger-button compact" disabled={Boolean(busy)} onClick={() => void mutate(domain.id, "/domains/" + domain.id, "DELETE")}>确认移除</button><button className="icon-button" aria-label="取消移除" onClick={() => setPendingDelete("")}><X size={16} /></button></> :
         <button className="icon-button" aria-label={"移除 " + domain.hostname} onClick={() => setPendingDelete(domain.id)} disabled={Boolean(busy)}><Trash2 size={16} /></button>}</div>}
     </div>)}</div> : data && <p className="muted">暂无自定义域名。</p>}
     <Problem message={error ?? failure} />
-    {canAdmin(workspace) && target.remoteProjectId && <><form className="stack" onSubmit={event => { event.preventDefault(); setConfirmBind(true); }}>
-      <div className="form-columns"><Field label="自定义域名"><input placeholder="www.example.com" value={hostname} onChange={event => { setHostname(event.target.value); setConfirmBind(false); }} required /></Field>
-        {target.provider === "cloudflare-workers" && <Field label="Cloudflare Zone ID" help="绑定 Workers 自定义域名所需。"><input value={zoneId} pattern="[a-fA-F0-9]{32}" required onChange={event => { setZoneId(event.target.value); setConfirmBind(false); }} placeholder="输入 32 位 Zone ID" /></Field>}</div>
-      <div><button className="button secondary" disabled={Boolean(busy) || !hostname.trim() || confirmBind}><Plus size={16} />添加域名</button></div>
-    </form>{confirmBind && <div className="confirm-box" role="group" aria-label="确认绑定域名"><p>确认已获授权将「{hostname.trim()}」绑定到此目标。继续后将向托管平台提交绑定。</p><div className="inline-actions">
-      <button className="button secondary" disabled={Boolean(busy)} onClick={() => setConfirmBind(false)}>取消</button><button className="button primary" disabled={Boolean(busy)} onClick={() => void mutate("add", path, "POST", { hostname: hostname.trim().toLowerCase(), zoneId: zoneId.trim() || undefined })}>确认绑定</button>
-    </div></div>}</>}
+    {notice && <div className="notice good" role="status"><CheckCircle2 size={17} />{notice}</div>}
+    {canBind && <><form className="stack" onSubmit={event => { event.preventDefault(); setConfirmBind(true); }}>
+      <div className="form-columns">
+        <Field label="自定义域名"><input placeholder="www.example.com" value={hostname} disabled={Boolean(busy)} onChange={event => { setHostname(event.target.value); setSelectedDnsZoneId(""); setConfirmBind(false); }} required /></Field>
+        {managedDnsAvailable && canonicalHostname && <Field label="DNS 配置" help={!zones.loading && !zones.error && !matchingZones.length
+          ? "自动添加需要管理员为该域名配置托管 DNS 区域。" : undefined}>
+          <select value={selectedDnsZoneId} disabled={Boolean(busy)} onChange={event => { setSelectedDnsZoneId(event.target.value); setConfirmBind(false); }}>
+            <option value="">{workersDomain ? "输入 Cloudflare Zone ID" : "手动配置 DNS"}</option>
+            {selectionUnavailable && <option value={selectedDnsZoneId} disabled>已选 DNS 区域不可用</option>}
+            {matchingZones.map(zone => <option key={zone.id} value={zone.id}>{dnsProviderNames[zone.provider]} · {zone.zone}</option>)}
+          </select>
+        </Field>}
+        {nativeZoneIdRequired && <Field label="Cloudflare Zone ID" help="绑定 Workers 自定义域名所需。"><input value={zoneId} pattern="[a-fA-F0-9]{32}" required disabled={Boolean(busy)} onChange={event => { setZoneId(event.target.value); setConfirmBind(false); }} placeholder="输入 32 位 Zone ID" /></Field>}
+      </div>
+      {managedDnsAvailable && zones.error && <Problem message="无法读取可用的 DNS 区域。" retry={zones.reload} />}
+      <div><button className="button secondary" disabled={Boolean(busy) || !canonicalHostname || selectionUnavailable || confirmBind}><Plus size={16} />{configuringExistingDomain ? "配置 DNS" : "添加域名"}</button></div>
+    </form>{confirmBind && !selectionUnavailable && <div className="confirm-box" role="group" aria-label="确认绑定域名">
+      <p>{configuringExistingDomain ? `确认已获授权为「${canonicalHostname}」配置 DNS。` : `确认已获授权将「${canonicalHostname}」绑定到此目标。继续后将向托管平台提交绑定。`}
+        {dnsZone ? ` 将通过 ${dnsProviderNames[dnsZone.provider]} 在「${dnsZone.zone}」配置记录。` : workersDomain ? " Cloudflare Workers 将配置所需的 DNS 记录。" : ""}</p>
+      <div className="inline-actions">
+        <button className="button secondary" disabled={Boolean(busy)} onClick={() => setConfirmBind(false)}>取消</button>
+        <button className="button primary" disabled={Boolean(busy)} onClick={bind}>{configuringExistingDomain ? (failure ? "重试 DNS 配置" : "确认配置 DNS") : "确认绑定"}</button>
+      </div>
+    </div>}</>}
   </section>;
 }
 

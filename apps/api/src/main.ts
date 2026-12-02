@@ -16,6 +16,7 @@ import { ProjectAccountsController } from './project-accounts.controller.ts';
 import { ArtifactsController } from './artifacts.controller.ts';
 import { DeploymentsController } from './deployments.controller.ts';
 import { ManagementController } from './management.controller.ts';
+import { SiteSettingsController } from './site-settings.controller.ts';
 
 @Catch()
 class SafeErrorFilter implements ExceptionFilter {
@@ -67,7 +68,7 @@ async function start() {
 
   @Module({
     providers: [{ provide: APP, useValue: ctx }],
-    controllers: [ProjectAccountsController, ArtifactsController, DeploymentsController, ManagementController],
+    controllers: [ProjectAccountsController, ArtifactsController, DeploymentsController, ManagementController, SiteSettingsController],
   })
   class AppModule {}
 

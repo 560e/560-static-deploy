@@ -87,6 +87,7 @@ services:
       API_PORT: "4000"
       BOOTSTRAP_EMAIL: ${BOOTSTRAP_EMAIL:-}
       BOOTSTRAP_PASSWORD: ${BOOTSTRAP_PASSWORD:-}
+      DNS_MANAGED_ZONES: ${DNS_MANAGED_ZONES:-[]}
     networks: [default, data]
     volumes:
       - artifacts:/var/lib/560deploy

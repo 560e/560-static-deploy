@@ -8,6 +8,7 @@
     "@560/cloudflare-workers": "workspace:*",
     "@560/cloudflare-pages": "workspace:*",
     "@560/tencent-edgeone": "workspace:*",
+    "@560/vercel": "workspace:*",
     "bullmq": "5.81.6",
     "ioredis": "5.11.1"
   }

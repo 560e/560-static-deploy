@@ -42,6 +42,54 @@ test('an administrator can view and edit a saved Cloudflare account', async ({ p
   await expect(details).not.toContainText(newToken);
 });
 
+test('managed domain binding confirms the DNS zone and preserves retries', async ({ page }) => {
+  const projectId = randomUUID();
+  const targetId = randomUUID();
+  const zoneId = randomUUID();
+  const slug = 'managed-dns-test';
+  const projectPath = '**/api/v1/projects/' + projectId;
+  const domainsPath = '**/api/v1/targets/' + targetId + '/domains';
+  const hostname = 'www.example.com';
+  const posts: unknown[] = [];
+  const domain = { id: randomUUID(), hostname, status: 'PENDING', dnsStatus: 'PENDING', tlsStatus: 'PENDING' };
+  await page.route('**/api/v1/auth/session', route => route.fulfill({ json: {
+    user: { id: randomUUID(), email: 'dns-browser-fixture@deploy.test', globalAdmin: false },
+    workspaces: [{ id: randomUUID(), name: 'DNS 浏览器测试', role: 'ADMIN' }],
+  } }));
+  await page.route(projectPath, route => route.fulfill({ json: { id: projectId, slug, name: '自动 DNS 验收', routing: 'STATIC' } }));
+  await page.route(projectPath + '/targets', route => route.fulfill({ json: { items: [{ id: targetId, provider: 'vercel', remoteProjectId: 'fixture-project' }] } }));
+  await page.route(projectPath + '/versions', route => route.fulfill({ json: { items: [] } }));
+  await page.route(/\/api\/v1\/deployments\?projectId=/, route => route.fulfill({ json: { items: [] } }));
+  await page.route('**/api/v1/dns-zones', route => route.fulfill({ json: { items: [
+    { id: zoneId, provider: 'aliyun', zone: 'example.com' },
+    { id: randomUUID(), provider: 'cloudflare', zone: 'ample.com' },
+  ] } }));
+  await page.route(domainsPath, async route => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: { items: posts.length ? [domain] : [] } });
+    posts.push(route.request().postDataJSON());
+    if (posts.length === 1) return route.fulfill({ status: 409, json: { code: 'DNS_RECORD_CONFLICT', message: 'DNS 记录冲突' } });
+    return route.fulfill({ json: { ...domain, dnsAutomation: { status: 'APPLIED' } } });
+  });
+  await page.goto('/projects/' + projectId);
+  await page.getByRole('tab', { name: '域名' }).click();
+  await page.getByLabel('自定义域名').fill(hostname.toUpperCase());
+  const dns = page.getByLabel('DNS 配置');
+  await expect(dns).toHaveValue('');
+  await expect(dns.getByRole('option')).toHaveCount(2);
+  await dns.selectOption(zoneId);
+  await page.getByRole('button', { name: '添加域名' }).click();
+  const confirmation = page.getByRole('group', { name: '确认绑定域名' });
+  await expect(confirmation).toContainText(hostname);
+  await expect(confirmation).toContainText('阿里云 DNS');
+  expect(posts).toEqual([]);
+  await confirmation.getByRole('button', { name: '确认绑定' }).click();
+  await expect(page.getByRole('alert').filter({ hasText: 'DNS 记录冲突' })).toBeVisible();
+  await expect(page.getByText(hostname, { exact: true })).toBeVisible();
+  await confirmation.getByRole('button', { name: '重试 DNS 配置' }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'DNS 服务商已确认记录' })).toBeVisible();
+  expect(posts).toEqual(Array(2).fill({ hostname, dnsZoneId: zoneId, confirmHostname: hostname }));
+});
+
 test('the management console queues a real database-backed HTML release', async ({ page, baseURL }) => {
   await page.goto('/');
   await page.getByLabel('邮箱').fill('integration-admin@deploy.test');

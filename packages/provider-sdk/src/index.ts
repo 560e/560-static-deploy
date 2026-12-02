@@ -52,7 +52,7 @@ export interface RemoteDomain {
   id: string;
   hostname: string;
   status: "PENDING" | "ACTIVE" | "FAILED" | "UNKNOWN";
-  dns?: { name: string; type: "CNAME" | "TXT"; value: string }[];
+  dns?: { name: string; type: "A" | "CNAME" | "TXT"; value: string }[];
 }
 
 export interface HostingProvider {

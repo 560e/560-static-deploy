@@ -12,13 +12,30 @@ const projectInput = z.object({
   name, slug, routing: routing.default('STATIC'), description: z.string().max(5000).default(''),
   tags: z.array(z.string().trim().min(1).max(40)).max(20).default([]), categoryId: uuid.nullable().optional(),
 });
-const providerId = z.enum(['cloudflare-workers', 'cloudflare-pages', 'tencent-edgeone']);
-const accountInput = z.object({
-  provider: providerId, name, token: z.string().trim().min(8).max(4096).regex(/^[\u0021-\u007e]+$/),
-  accountId: z.string().toLowerCase().regex(/^[a-f0-9]{32}$/).optional(),
+const token = z.string().trim().min(8).max(4096).regex(/^[\u0021-\u007e]+$/);
+const cloudflareAccountId = z.string().regex(/^[a-fA-F0-9]{32}$/).toLowerCase().describe('Cloudflare Account ID');
+const vercelTeamId = z.string().regex(/^team_[A-Za-z0-9]{6,64}$/).describe('Vercel Team ID，保留大小写');
+const legacyAccountInput = z.object({
+  name, token, accountId: cloudflareAccountId.optional(),
   region: z.enum(['china', 'global']).optional(),
   area: z.enum(['mainland', 'overseas', 'global']).optional(),
 });
+const cloudflareAccountInput = legacyAccountInput.extend({ provider: z.enum(['cloudflare-workers', 'cloudflare-pages']) });
+const edgeOneAccountInput = legacyAccountInput.extend({ provider: z.literal('tencent-edgeone') });
+const vercelAccountInput = z.object({ name, token, provider: z.literal('vercel'), accountId: vercelTeamId.optional() });
+const accountInput = z.discriminatedUnion('provider', [cloudflareAccountInput, edgeOneAccountInput, vercelAccountInput]);
+const accountUpdate = z.object({ name: name.optional(), token: token.optional(), enabled: z.boolean().optional() });
+
+export const providerAccountCreateRequest = z.discriminatedUnion('provider', [
+  cloudflareAccountInput.required({ accountId: true }),
+  edgeOneAccountInput.required({ region: true }),
+  vercelAccountInput.required({ accountId: true }),
+]);
+export const providerAccountUpdateRequest = accountUpdate.extend({
+  accountId: z.union([cloudflareAccountId, vercelTeamId]).optional()
+    .describe('按现有托管平台验证标识。已关联发布目标或共享的账户不能更改标识。'),
+});
+
 const accountPublic = {
   id: true, workspaceId: true, provider: true, name: true, enabled: true, connection: true, sourceAccountId: true,
   createdAt: true, lastCheckedAt: true, accountId: true, region: true, area: true,
@@ -40,6 +57,9 @@ export async function accountIn(ctx: ApiContext, actor: Identity, id: string) {
 }
 
 function checkAccount(credentials: { provider: string; region?: string | null; accountId?: string | null }) {
+  if (credentials.provider === 'vercel' && !credentials.accountId) {
+    throw new ApiError(400, 'INCOMPLETE_CREDENTIALS', '请填写 Vercel Team ID');
+  }
   if (credentials.provider === 'tencent-edgeone' ? !credentials.region : !credentials.accountId) {
     throw new ApiError(400, 'INCOMPLETE_CREDENTIALS', '请填写托管账户区域或 Cloudflare Account ID');
   }
@@ -189,11 +209,23 @@ export class ProjectAccountsController {
   @Get('provider-accounts')
   async accounts(@Req() request: Request, @Query() query: Request['query']) {
     const actor = await this.ctx.identity(request, 'accounts:read');
-    return paginated(await this.ctx.db.providerAccount.findMany({
+    const result = paginated(await this.ctx.db.providerAccount.findMany({
       where: { workspaceId: actor.workspaceId, deletedAt: null },
       select: { ...accountPublic, _count: { select: { targets: true } } },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], ...pageQuery(query),
     }), page(query).limit);
+    const editableIds = new Set(result.items.filter(account =>
+      account.provider !== 'tencent-edgeone' && !account.sourceAccountId && account._count.targets === 0,
+    ).map(account => account.id));
+    if (editableIds.size) {
+      const grants = await this.ctx.db.providerAccount.findMany({
+        where: { sourceAccountId: { in: [...editableIds] }, deletedAt: null }, select: { sourceAccountId: true },
+      });
+      for (const { sourceAccountId } of grants) {
+        if (sourceAccountId) editableIds.delete(sourceAccountId);
+      }
+    }
+    return { ...result, items: result.items.map(account => ({ ...account, accountIdEditable: editableIds.has(account.id) })) };
   }
 
   @Post('provider-accounts')
@@ -219,10 +251,11 @@ export class ProjectAccountsController {
   async updateAccount(@Req() request: Request, @Param('id') id: string, @Body() body: unknown) {
     const actor = await this.ctx.identity(request, 'accounts:write');
     const account = await accountIn(this.ctx, actor, id);
-    const { token, accountId, ...details } = parse(z.object({
-      name: name.optional(), token: accountInput.shape.token.optional(), enabled: z.boolean().optional(), accountId: accountInput.shape.accountId,
+    const { token, accountId, name: accountName, enabled } = parse(accountUpdate.extend({
+      provider: z.never().optional(),
+      accountId: (account.provider === 'vercel' ? vercelTeamId : cloudflareAccountId).optional(),
     }), body);
-    if (account.sourceAccountId && (token || details.enabled === true)) throw new ApiError(409, 'SHARED_ACCOUNT', '共享账户的凭证与启用状态由所有者维护');
+    if (account.sourceAccountId && (token || enabled === true)) throw new ApiError(409, 'SHARED_ACCOUNT', '共享账户的凭证与启用状态由所有者维护');
     const credential = token ? { ...this.ctx.cipher.seal(token, credentialContext(account)), masked: maskedToken(token) } : undefined;
     return this.ctx.db.$transaction(async tx => {
       let accountIdChanged = false;
@@ -239,7 +272,8 @@ export class ProjectAccountsController {
             where: { sourceAccountId: account.id, deletedAt: null }, select: { id: true },
           });
           if (shared || current._count.targets) {
-            throw new ApiError(409, 'ACCOUNT_ID_IN_USE', '已关联发布目标或共享的账户不能更改 Cloudflare Account ID');
+            const label = account.provider === 'vercel' ? 'Vercel Team ID' : 'Cloudflare Account ID';
+            throw new ApiError(409, 'ACCOUNT_ID_IN_USE', '已关联发布目标或共享的账户不能更改 ' + label);
           }
           await tx.providerQuotaSnapshot.deleteMany({ where: { accountId: account.id, source: 'PROVIDER_API' } });
         }
@@ -247,20 +281,20 @@ export class ProjectAccountsController {
       const result = await tx.providerAccount.update({
         where: { id: account.id, deletedAt: null },
         data: {
-          ...details,
+          name: accountName, enabled,
           ...(accountIdChanged ? { accountId } : {}),
           ...(credential || accountIdChanged ? { connection: 'UNTESTED', lastCheckedAt: null } : {}),
           ...(credential ? { credential: { upsert: { create: credential, update: credential } } } : {}),
         },
         select: accountPublic,
       });
-      if (!account.sourceAccountId && (details.enabled === false || token)) {
+      if (!account.sourceAccountId && (enabled === false || token)) {
         const linked = await tx.providerAccount.findMany({ where: { sourceAccountId: id, deletedAt: null } });
         for (const grant of linked) {
           const reencrypted = token ? { ...this.ctx.cipher.seal(token, credentialContext(grant)), masked: maskedToken(token) } : undefined;
           await tx.providerAccount.update({
             where: { id: grant.id }, data: {
-              ...(details.enabled === false ? { enabled: false } : {}),
+              ...(enabled === false ? { enabled: false } : {}),
               ...(reencrypted ? { connection: 'UNTESTED', lastCheckedAt: null, credential: { upsert: { create: reencrypted, update: reencrypted } } } : {}),
             },
           });

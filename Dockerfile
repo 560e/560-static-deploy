@@ -38,7 +38,8 @@ RUN set -eu; \
     if [ -d apps/web/public ]; then cp -r apps/web/public "$standalone/$app/public"; fi
 
 FROM base AS web
-ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 HOSTNAME=0.0.0.0 PORT=3000
+ARG API_ORIGIN=http://api:4000
+ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 HOSTNAME=0.0.0.0 PORT=3000 API_ORIGIN=${API_ORIGIN}
 COPY --from=web-build --chown=node:node /app/apps/web/.next/standalone /app
 COPY --chown=node:node docker/start-web.sh /app/start-web.sh
 USER node

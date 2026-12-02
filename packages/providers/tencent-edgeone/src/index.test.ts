@@ -22,7 +22,7 @@ test("EdgeOne reconciles only from a saved deployment ID", async () => {
   expect(get).not.toHaveBeenCalled();
 });
 
-test.each(["edgeone.site", "edgeone.cool"])("EdgeOne keeps signed %s URLs separate from durable URLs", async (suffix) => {
+test.each(["edgeone.site", "edgeone.cool", "edgeone.app"])("EdgeOne keeps signed %s URLs separate from durable URLs", async (suffix) => {
   const release = { projectId: "edge-project", deploymentId: "edge-release", env: "Production", status: "Success" };
   const accessUrl = `https://site.${suffix}/?eo_token=placeholder&eo_time=100`;
   vi.spyOn(Deployments.prototype, "get").mockResolvedValue(release);
@@ -32,6 +32,21 @@ test.each(["edgeone.site", "edgeone.cool"])("EdgeOne keeps signed %s URLs separa
   await expect(edgeone.reconcile({ ...input, remoteDeploymentId: "edge-release" })).resolves.toEqual({
     remoteProjectId: "edge-project", remoteDeploymentId: "edge-release", status: "SUCCESS",
     verificationUrl: accessUrl,
+  });
+});
+
+test.each([
+  ["https://site.edgeone.app/", "https://site.edgeone.app"],
+  ["https://site.edgeone.app.example.com/", undefined],
+  ["https://site-notedgeone.app/", undefined],
+  ["https://edgeone.app/", undefined],
+] as const)("EdgeOne accepts only genuine unsigned preview hosts for %s", async (previewUrl, expected) => {
+  const release = { projectId: "edge-project", deploymentId: "edge-release", env: "Preview", status: "Success" };
+  vi.spyOn(Deployments.prototype, "get").mockResolvedValue(release);
+  vi.spyOn(Deployments.prototype, "wait").mockResolvedValue({ ...release, previewUrl });
+  await expect(edgeone.reconcile({ ...input, mode: "PREVIEW", remoteDeploymentId: "edge-release" })).resolves.toEqual({
+    remoteProjectId: "edge-project", remoteDeploymentId: "edge-release", status: "SUCCESS",
+    ...(expected ? { previewUrl: expected, url: expected } : {}),
   });
 });
 
