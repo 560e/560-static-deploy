@@ -1,0 +1,14 @@
+{
+  "name": "@560/deployments",
+  "type": "module",
+  "private": true,
+  "exports": "./src/index.ts",
+  "dependencies": {
+    "@560/provider-sdk": "workspace:*",
+    "@560/cloudflare-workers": "workspace:*",
+    "@560/cloudflare-pages": "workspace:*",
+    "@560/tencent-edgeone": "workspace:*",
+    "bullmq": "5.81.6",
+    "ioredis": "5.11.1"
+  }
+}

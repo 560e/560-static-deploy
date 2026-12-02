@@ -1,0 +1,14 @@
+{
+  "name": "@560/deployment-worker",
+  "type": "module",
+  "private": true,
+  "dependencies": {
+    "@560/database": "workspace:*",
+    "@560/security": "workspace:*",
+    "@560/storage": "workspace:*",
+    "@560/validation": "workspace:*",
+    "@560/deployments": "workspace:*",
+    "bullmq": "5.81.6",
+    "ioredis": "5.11.1"
+  }
+}

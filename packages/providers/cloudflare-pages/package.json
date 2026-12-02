@@ -1,0 +1,11 @@
+{
+  "name": "@560/cloudflare-pages",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": "./src/index.ts",
+  "dependencies": {
+    "@560/provider-sdk": "workspace:*",
+    "wrangler": "4.170.0"
+  }
+}

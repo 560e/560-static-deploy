@@ -1,0 +1,257 @@
+import { afterAll, beforeAll, expect, test, vi } from 'vitest';
+import type { HostingProvider } from '../packages/provider-sdk/src/index.ts';
+import { spawn, type ChildProcess } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
+
+const database = process.env.TEST_DATABASE_URL;
+const redis = process.env.TEST_REDIS_URL;
+const enabled = Boolean(database && redis);
+const port = Number(process.env.TEST_API_PORT ?? '45610');
+const origin = 'http://127.0.0.1:' + port;
+let server: ChildProcess | undefined;
+let storage: string | undefined;
+let diagnostics = '';
+let cookie = '';
+let workspace = '';
+let bearer = '';
+const unique = () => randomUUID().slice(0, 8);
+
+async function call(path: string, input: {
+  method?: string; body?: unknown; workspace?: string; auth?: string; binary?: Buffer; idempotency?: string; sendOrigin?: boolean;
+} = {}) {
+  input ??= {};
+  const headers: Record<string, string> = {};
+  if (input.auth?.startsWith('Bearer ')) headers.Authorization = input.auth;
+  else if (input.auth || cookie) headers.Cookie = input.auth ?? cookie;
+  if (input.sendOrigin !== false) headers.Origin = origin;
+  if (input.workspace || workspace) headers['X-Workspace-Id'] = input.workspace ?? workspace;
+  if (input.idempotency) headers['Idempotency-Key'] = input.idempotency;
+  if (input.body !== undefined) headers['Content-Type'] = 'application/json';
+  if (input.binary) headers['Content-Type'] = 'application/octet-stream';
+  const response = await fetch(origin + '/api/v1' + path, {
+    method: input.method ?? 'GET', headers,
+    body: input.binary ? new Uint8Array(input.binary) : input.body === undefined ? undefined : JSON.stringify(input.body),
+  });
+  const type = response.headers.get('Content-Type') ?? '';
+  const data = type.startsWith('application/json') ? await response.json() : await response.text();
+  return { response, data };
+}
+
+beforeAll(async () => {
+  if (!enabled) return;
+  storage = await mkdtemp(join(tmpdir(), '560-api-test-'));
+  server = spawn(process.execPath, ['--import', 'tsx', 'apps/api/src/main.ts'], {
+    env: {
+      ...process.env, DATABASE_URL: database, REDIS_URL: redis,
+      APP_KEY: Buffer.alloc(32, 7).toString('base64'), APP_KEY_VERSION: '1', PUBLIC_ORIGIN: origin,
+      API_PORT: String(port), API_HOST: '127.0.0.1', STORAGE_DRIVER: 'local', STORAGE_ROOT: storage,
+      BOOTSTRAP_EMAIL: 'integration-admin@deploy.test', BOOTSTRAP_PASSWORD: 'integration-only-strong-password',
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  server.stdout?.on('data', data => { diagnostics = (diagnostics + data).slice(-10000); });
+  server.stderr?.on('data', data => { diagnostics = (diagnostics + data).slice(-10000); });
+  for (let attempt = 0; attempt < 60; attempt++) {
+    if (server.exitCode !== null) throw new Error('API exited: ' + diagnostics);
+    try {
+      const health = await call('/system/health');
+      if (health.response.ok) return;
+    } catch { /* still starting */ }
+    await sleep(250);
+  }
+  throw new Error('API could not reach ready state: ' + diagnostics);
+}, 20000);
+
+afterAll(async () => {
+  if (server && server.exitCode === null) {
+    const child = server;
+    const exit = new Promise<void>(resolve => child.once('exit', () => resolve()));
+    child.kill();
+    await Promise.race([exit, sleep(2000)]);
+  }
+  if (storage) await rm(storage, { recursive: true, force: true });
+});
+
+test.skipIf(!enabled)('real HTTP sessions, scoped access, immutable upload, and durable idempotent batch', async () => {
+  const openapi = await (await fetch(origin + '/api/docs-json')).json();
+  expect(openapi.paths['/api/v1/uploads/{id}/content'].put.requestBody.content['application/octet-stream'].schema.format).toBe('binary');
+  expect(openapi.paths['/api/v1/projects/{id}/deployments'].post.requestBody.content['application/json'].schema.required).toContain('versionId');
+  const login = await call('/auth/login', { method: 'POST', body: {
+    email: 'integration-admin@deploy.test', password: 'integration-only-strong-password',
+  } });
+  expect(login.response.status, JSON.stringify(login.data)).toBe(201);
+  cookie = login.response.headers.get('set-cookie')!.split(';')[0];
+  workspace = login.data.workspaces[0].id;
+  expect(login.response.headers.get('set-cookie')).toContain('HttpOnly');
+  const badOrigin = await call('/projects', { method: 'POST', body: { name: 'blocked', slug: 'blocked' }, sendOrigin: false });
+  expect(badOrigin.response.status).toBe(403);
+
+  const space = await call('/workspaces', { method: 'POST', body: { name: 'Integration space', slug: 's-' + unique() } });
+  expect(space.response.status).toBe(201);
+  const project = await call('/projects', { method: 'POST', body: { name: 'Test project', slug: 'p-' + unique(), description: 'Keep my description' } });
+  expect(project.response.status, JSON.stringify(project.data)).toBe(201);
+  const privateId = project.data.id;
+  expect((await call('/projects/' + privateId, { workspace: space.data.id })).response.status).toBe(404);
+  const changed = await call('/projects/' + privateId, { method: 'PATCH', body: { name: 'Renamed' } });
+  expect(changed.data.description).toBe('Keep my description');
+  const report = await call('/projects/' + privateId + '/reports', { method: 'POST', body: { reason: 'Synthetic content review fixture' } });
+  expect(report.response.status).toBe(201);
+  const resolved = await call('/project-reports/' + report.data.id, { method: 'PATCH', body: { status: 'CLOSED', resolution: 'Reviewed in test' } });
+  expect(resolved.data.status).toBe('CLOSED');
+
+
+  const account = await call('/provider-accounts', { method: 'POST', body: {
+    name: 'Integration credential', provider: 'cloudflare-workers',
+    accountId: 'abcdef0123456789abcdef0123456789', token: 'test-fixture-credential-only',
+  } });
+  expect(account.response.status).toBe(201);
+  expect(JSON.stringify(account.data)).not.toContain('test-fixture-credential-only');
+  expect(account.data.credential.masked).toContain('only');
+  const share = await call('/provider-accounts/' + account.data.id + '/share', { method: 'POST', body: { workspaceId: space.data.id, confirmTerms: true } });
+  expect(share.response.status, JSON.stringify(share.data)).toBe(201);
+  expect(share.data.id).not.toBe(account.data.id);
+  const recipient = await call('/provider-accounts', { workspace: space.data.id });
+  expect(recipient.data.items.map((item: { id: string }) => item.id)).toContain(share.data.id);
+  const remote = await call('/provider-accounts/' + share.data.id + '/remote-projects', { workspace: space.data.id });
+  expect(remote.data.items).toEqual([]);
+  const revoked = await call('/provider-accounts/' + account.data.id + '/share/' + space.data.id, { method: 'DELETE' });
+  expect(revoked.response.status).toBe(200);
+  expect((await call('/provider-accounts', { workspace: space.data.id })).data.items).toEqual([]);
+
+
+  const bytes = Buffer.from('<!doctype html><title>Integration</title><p>版本一</p>');
+  const upload = await call('/uploads', { method: 'POST', body: { filename: 'version-1.html', size: bytes.length } });
+  expect(upload.response.status).toBe(201);
+  expect((await call('/uploads/' + upload.data.id + '/content', { method: 'PUT', binary: bytes })).response.status).toBe(200);
+  const [finished, repeated] = await Promise.all(Array.from({ length: 2 }, () =>
+    call('/uploads/' + upload.data.id + '/complete', { method: 'POST', body: {} })));
+  expect(finished.response.status, JSON.stringify(finished.data)).toBe(201);
+  expect(repeated.response.status, JSON.stringify(repeated.data)).toBe(201);
+  expect(repeated.data.id).toBe(finished.data.id);
+  const release = await call('/projects/' + privateId + '/versions', { method: 'POST', body: { artifactId: finished.data.id } });
+  expect(release.response.status, JSON.stringify(release.data)).toBe(201);
+  expect(release.data.number).toBe(1);
+  const copied = await call('/projects/' + privateId + '/copy', {
+    method: 'POST', body: { name: 'Copied version', slug: 'p-' + unique(), includeVersions: true },
+  });
+  expect(copied.response.status, JSON.stringify(copied.data)).toBe(201);
+  const copyVersions = await call('/projects/' + copied.data.id + '/versions');
+  expect(copyVersions.data.items[0].artifactId).toBe(finished.data.id);
+  expect((await call('/projects/' + copied.data.id + '/targets')).data.items).toEqual([]);
+
+  const downloaded = await call('/versions/' + release.data.id + '/download');
+  expect(downloaded.data).toBe(bytes.toString('utf8'));
+  expect(downloaded.response.headers.get('content-disposition')).toContain('attachment');
+  const signed = await call('/versions/' + release.data.id + '/download-link', { method: 'POST' });
+  expect(signed.response.status).toBe(201);
+  expect(await (await fetch(origin + signed.data.url)).text()).toBe(bytes.toString('utf8'));
+  expect((await fetch(origin + signed.data.url + 'changed')).status).toBe(404);
+
+  expect((await call('/versions/' + release.data.id, { workspace: space.data.id })).response.status).toBe(404);
+
+  const target = await call('/projects/' + privateId + '/targets', { method: 'POST', body: { accountId: account.data.id } });
+  expect(target.response.status, JSON.stringify(target.data)).toBe(201);
+  const request = { versionId: release.data.id, targetIds: [target.data.id] };
+  const idempotency = unique();
+  const batchPath = '/projects/' + privateId + '/deployments';
+  const quotaPath = '/provider-accounts/' + account.data.id + '/quota';
+  expect((await call(quotaPath, { method: 'PATCH', body: { metric: 'max-file-bytes', limit: 1 } })).response.status).toBe(200);
+  expect((await call(batchPath, { method: 'POST', body: request, idempotency })).data.code).toBe('QUOTA_EXCEEDED');
+  expect((await call(quotaPath, { method: 'PATCH', body: { metric: 'max-file-bytes', limit: 1000 } })).response.status).toBe(200);
+  const batch = await call(batchPath, { method: 'POST', body: request, idempotency });
+  expect(batch.response.status, JSON.stringify(batch.data)).toBe(201);
+  expect(batch.data.deployments[0].status).toBe('QUEUED');
+  expect((await call(batchPath, { method: 'POST', body: request, idempotency })).data.id).toBe(batch.data.id);
+  expect((await call(batchPath, { method: 'POST', body: { ...request, mode: 'PREVIEW' }, idempotency })).response.status).toBe(409);
+  expect((await call(batchPath, { method: 'POST', body: request })).response.status).toBe(409);
+  expect((await call('/versions/' + release.data.id, { method: 'DELETE' })).response.status).toBe(409);
+
+  vi.stubEnv('DATABASE_URL', database!);
+  vi.stubEnv('APP_KEY', Buffer.alloc(32, 7).toString('base64'));
+  vi.stubEnv('STORAGE_DRIVER', 'local');
+  vi.stubEnv('STORAGE_ROOT', storage!);
+  const { DeploymentRunner } = await import('../apps/deployment-worker/src/release.ts');
+  const { ProviderError } = await import('../packages/provider-sdk/src/index.ts');
+  const deploymentId = batch.data.deployments[0].id;
+  const receipt = {
+    status: 'SUCCESS' as const,
+    remoteProjectId: 'fixture-project-' + deploymentId, remoteDeploymentId: 'fixture-remote-' + deploymentId,
+    remoteVersionId: 'fixture-version', url: 'https://fixture.workers.dev/',
+  };
+  let writes = 0;
+  let reads = 0;
+  let preflightAttempts = 0;
+  const fake: HostingProvider = {
+    id: 'cloudflare-workers',
+    capabilities: { production: true, preview: false, history: true, import: false, domains: false, nativeRollback: false },
+    test: async () => ({ ok: true }),
+    listProjects: async () => [],
+    deploy: async input => {
+      preflightAttempts++;
+      if (preflightAttempts === 1) throw new ProviderError('UNAVAILABLE', 'transient preflight read failure');
+      await input.beforeRemoteWrite?.();
+      writes++;
+      await input.checkpoint?.(receipt);
+      throw new ProviderError('UNKNOWN_RESULT', 'provider received the request but the response was lost');
+    },
+    reconcile: async input => {
+      reads++;
+      expect(input.remoteDeploymentId).toBe(receipt.remoteDeploymentId);
+      return receipt;
+    },
+  };
+  const runner = new DeploymentRunner(() => fake, async () => ({ status: 200, body: bytes }));
+  try {
+    await Promise.all([runner.process({ deploymentId, generation: 1 }), runner.process({ deploymentId, generation: 1 })]);
+    const queued = await runner.db.deployment.findUniqueOrThrow({ where: { id: deploymentId } });
+    expect(queued.status).toBe('QUEUED');
+    expect(queued.writeStarted).toBe(false);
+    expect(writes).toBe(0);
+    await runner.db.deployment.update({ where: { id: deploymentId }, data: { nextRunAt: new Date() } });
+
+    await runner.process({ deploymentId, generation: 2 });
+    const unknown = await runner.db.deployment.findUniqueOrThrow({ where: { id: deploymentId } });
+    expect(unknown.status).toBe('UNKNOWN');
+    expect(writes).toBe(1);
+    expect(unknown.remoteDeploymentId).toBe(receipt.remoteDeploymentId);
+    expect(unknown.generation).toBe(3);
+    await runner.db.deployment.update({ where: { id: deploymentId }, data: { nextRunAt: new Date() } });
+    await runner.process({ deploymentId, generation: 3 });
+    const verified = await call('/deployments/' + deploymentId);
+    expect(reads).toBe(1);
+    expect(writes).toBe(1);
+    expect(verified.data.status).toBe('SUCCESS');
+    expect(verified.data.remoteVersionId).toBe(receipt.remoteVersionId);
+    expect(verified.data.remoteDeploymentId).toBe(receipt.remoteDeploymentId);
+    const updated = await call('/targets/' + target.data.id);
+    expect(updated.data.currentVersionId).toBe(release.data.id);
+    const logs = await call('/deployments/' + deploymentId + '/logs');
+    expect(logs.data.items.some((line: { stage: string }) => line.stage === 'VERIFYING')).toBe(true);
+    expect(JSON.stringify(logs.data)).not.toContain('test-fixture-credential-only');
+  } finally {
+    await runner.db.$disconnect();
+    vi.unstubAllEnvs();
+  }
+
+
+  const secondTarget = await call('/projects/' + privateId + '/targets', { method: 'POST', body: { accountId: account.data.id, name: 'cancel-' + unique() } });
+  expect(secondTarget.response.status).toBe(201);
+  const queuedAgain = await call(batchPath, { method: 'POST', body: { versionId: release.data.id, targetIds: [secondTarget.data.id] } });
+  expect(queuedAgain.response.status).toBe(201);
+  const canceled = await call('/deployments/' + queuedAgain.data.deployments[0].id + '/cancel', { method: 'POST' });
+  expect(canceled.data.status).toBe('CANCELED');
+  const token = await call('/api-tokens', { method: 'POST', body: { name: 'Read integration', scopes: ['projects:read'] } });
+  expect(token.response.status).toBe(201);
+  bearer = 'Bearer ' + token.data.token;
+  expect((await call('/projects/' + privateId, { auth: bearer })).response.status).toBe(200);
+  expect((await call('/projects/' + privateId, { method: 'PATCH', body: { name: 'blocked' }, auth: bearer })).response.status).toBe(403);
+  expect((await call('/projects/' + privateId, { workspace: space.data.id, auth: bearer })).response.status).toBe(404);
+  expect((await call('/api-tokens/' + token.data.id, { method: 'DELETE' })).response.status).toBe(200);
+  expect((await call('/projects/' + privateId, { auth: bearer })).response.status).toBe(401);
+  expect((await call('/auth/logout', { method: 'POST' })).response.status).toBe(201);
+  expect((await call('/projects/' + privateId)).response.status).toBe(401);
+}, 25000);

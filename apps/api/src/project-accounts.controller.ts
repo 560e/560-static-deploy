@@ -1,0 +1,378 @@
+import { Body, Controller, Delete, Get, Inject, Param, Patch, Post, Query, Req } from '@nestjs/common';
+import type { Request } from 'express';
+import { randomUUID } from 'node:crypto';
+import { z } from 'zod';
+import { getProvider, providerCatalog, providerCredentials, ProviderError } from '@560/deployments';
+import { Prisma } from '@560/database';
+import { credentialContext, maskedToken } from '@560/security';
+import { ApiContext, APP, type Identity } from './context.ts';
+import { ApiError, missing, name, page, pageQuery, paginated, parse, routing, slug, uuid } from './common.ts';
+
+const projectInput = z.object({
+  name, slug, routing: routing.default('STATIC'), description: z.string().max(5000).default(''),
+  tags: z.array(z.string().trim().min(1).max(40)).max(20).default([]), categoryId: uuid.nullable().optional(),
+});
+const providerId = z.enum(['cloudflare-workers', 'cloudflare-pages', 'tencent-edgeone']);
+const accountInput = z.object({
+  provider: providerId, name, token: z.string().trim().min(8).max(4096).regex(/^[\u0021-\u007e]+$/),
+  accountId: z.string().toLowerCase().regex(/^[a-f0-9]{32}$/).optional(),
+  region: z.enum(['china', 'global']).optional(),
+  area: z.enum(['mainland', 'overseas', 'global']).optional(),
+});
+const accountPublic = {
+  id: true, workspaceId: true, provider: true, name: true, enabled: true, connection: true, sourceAccountId: true,
+  createdAt: true, lastCheckedAt: true, accountId: true, region: true, area: true,
+  credential: { select: { masked: true, keyVersion: true } },
+} as const;
+
+export async function projectIn(ctx: ApiContext, actor: Identity, id: string) {
+  const project = await ctx.db.project.findFirst({ where: { id: parse(uuid, id), workspaceId: actor.workspaceId, deletedAt: null } });
+  if (!project) throw missing();
+  return project;
+}
+
+export async function accountIn(ctx: ApiContext, actor: Identity, id: string) {
+  const account = await ctx.db.providerAccount.findFirst({
+    where: { id: parse(uuid, id), workspaceId: actor.workspaceId, deletedAt: null }, include: { credential: true },
+  });
+  if (!account) throw missing();
+  return account;
+}
+
+function checkAccount(credentials: { provider: string; region?: string | null; accountId?: string | null }) {
+  if (credentials.provider === 'tencent-edgeone' ? !credentials.region : !credentials.accountId) {
+    throw new ApiError(400, 'INCOMPLETE_CREDENTIALS', '请填写托管账户区域或 Cloudflare Account ID');
+  }
+}
+
+@Controller()
+export class ProjectAccountsController {
+  constructor(@Inject(APP) private readonly ctx: ApiContext) {}
+
+  @Get('projects')
+  async projects(@Req() request: Request, @Query() query: Request['query']) {
+    const actor = await this.ctx.identity(request, 'projects:read');
+    const filters = parse(z.object({ search: z.string().max(120).optional(), archived: z.enum(['true', 'false']).optional() }), query);
+    const items = await this.ctx.db.project.findMany({
+      where: {
+        workspaceId: actor.workspaceId, deletedAt: null,
+        ...(filters.archived ? { archivedAt: filters.archived === 'true' ? { not: null } : null } : {}),
+        ...(filters.search ? { OR: [
+          { name: { contains: filters.search, mode: 'insensitive' } }, { slug: { contains: filters.search, mode: 'insensitive' } },
+        ] } : {}),
+      },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], ...pageQuery(query),
+      include: { targets: { select: { provider: true, currentVersionId: true, url: true } }, favorites: { where: { userId: actor.user.id } } },
+    });
+    return paginated(items, page(query).limit);
+  }
+
+  @Post('projects')
+  async createProject(@Req() request: Request, @Body() body: unknown) {
+    const actor = await this.ctx.identity(request, 'projects:write');
+    const data = parse(projectInput, body);
+    if (data.categoryId && !await this.ctx.db.projectCategory.findFirst({ where: { id: data.categoryId, workspaceId: actor.workspaceId } })) throw missing();
+    return this.ctx.db.$transaction(async tx => {
+      const project = await tx.project.create({ data: { ...data, workspaceId: actor.workspaceId, creatorId: actor.user.id } });
+      await this.ctx.audit(actor, request, 'project.create', project.id, tx);
+      return project;
+    });
+  }
+
+  @Get('projects/:id')
+  async project(@Req() request: Request, @Param('id') id: string) {
+    return projectIn(this.ctx, await this.ctx.identity(request, 'projects:read'), id);
+  }
+
+  @Patch('projects/:id')
+  async updateProject(@Req() request: Request, @Param('id') id: string, @Body() body: unknown) {
+    const actor = await this.ctx.identity(request, 'projects:write');
+    await projectIn(this.ctx, actor, id);
+    const { archived, favorite, ...data } = parse(z.object({ name: name.optional(), slug: slug.optional(), routing: routing.optional(), description: z.string().max(5000).optional(), tags: z.array(z.string().trim().min(1).max(40)).max(20).optional(), categoryId: uuid.nullable().optional(), archived: z.boolean().optional(), favorite: z.boolean().optional() }), body);
+    if (data.categoryId && !await this.ctx.db.projectCategory.findFirst({ where: { id: data.categoryId, workspaceId: actor.workspaceId } })) throw missing();
+    return this.ctx.db.$transaction(async tx => {
+      const project = await tx.project.update({ where: { id, deletedAt: null }, data: { ...data, ...(archived !== undefined ? { archivedAt: archived ? new Date() : null } : {}) } });
+      if (favorite === true) await tx.projectFavorite.upsert({ where: { projectId_userId: { projectId: id, userId: actor.user.id } }, create: { projectId: id, userId: actor.user.id }, update: {} });
+      if (favorite === false) await tx.projectFavorite.deleteMany({ where: { projectId: id, userId: actor.user.id } });
+      await this.ctx.audit(actor, request, 'project.update', id, tx);
+      return project;
+    });
+  }
+
+  @Post('projects/:id/copy')
+  async copyProject(@Req() request: Request, @Param('id') id: string, @Body() body: unknown) {
+    const actor = await this.ctx.identity(request, 'projects:write');
+    const source = await projectIn(this.ctx, actor, id);
+    const input = parse(z.object({ name, slug, includeVersions: z.boolean().default(true) }), body);
+    return this.ctx.db.$transaction(async tx => {
+      const project = await tx.project.create({ data: {
+        workspaceId: actor.workspaceId, creatorId: actor.user.id, name: input.name, slug: input.slug,
+        description: source.description, routing: source.routing, tags: source.tags, categoryId: source.categoryId,
+      } });
+      if (input.includeVersions) {
+        const rows = await tx.projectVersion.findMany({
+          where: { projectId: source.id, workspaceId: actor.workspaceId, deletedAt: null }, orderBy: { number: 'asc' },
+          select: { artifactId: true, routing: true, message: true, number: true },
+        });
+        if (rows.length) await tx.projectVersion.createMany({
+          data: rows.map(row => ({ ...row, workspaceId: actor.workspaceId, projectId: project.id, uploaderId: actor.user.id })),
+        });
+      }
+      await this.ctx.audit(actor, request, 'project.copy', project.id, tx);
+      return project;
+    });
+  }
+
+  @Delete('projects/:id')
+  async deleteProject(@Req() request: Request, @Param('id') id: string) {
+    const actor = await this.ctx.identity(request, 'projects:write');
+    await projectIn(this.ctx, actor, id);
+    return this.ctx.db.$transaction(async tx => {
+      await tx.project.update({ where: { id }, data: { deletedAt: new Date() } });
+      await this.ctx.audit(actor, request, 'project.delete-local', id, tx);
+      return { success: true };
+    });
+  }
+
+  @Get('project-categories')
+  async categories(@Req() request: Request) {
+    const actor = await this.ctx.identity(request, 'projects:read');
+    return { items: await this.ctx.db.projectCategory.findMany({ where: { workspaceId: actor.workspaceId }, orderBy: { name: 'asc' } }) };
+  }
+
+  @Post('project-categories')
+  async createCategory(@Req() request: Request, @Body() body: unknown) {
+    const actor = await this.ctx.identity(request, 'projects:write');
+    const data = parse(z.object({ name }), body);
+    return this.ctx.db.projectCategory.create({ data: { ...data, workspaceId: actor.workspaceId } });
+  }
+
+  @Get('providers')
+  async providers(@Req() request: Request) {
+    await this.ctx.identity(request, 'accounts:read');
+    return { items: providerCatalog() };
+  }
+
+  @Get('providers/:id/capabilities')
+  async capabilities(@Req() request: Request, @Param('id') id: string) {
+    await this.ctx.identity(request, 'accounts:read');
+    const provider = providerCatalog().find(candidate => candidate.id === id);
+    if (!provider) throw missing();
+    return provider;
+  }
+
+  @Post('providers/recommend')
+  async recommend(@Req() request: Request, @Body() body: unknown) {
+    const actor = await this.ctx.identity(request, 'accounts:read');
+    const data = parse(z.object({
+      size: z.number().int().nonnegative(), fileCount: z.number().int().positive(),
+      maxFileSize: z.number().int().nonnegative().optional(), region: z.string().max(30).optional(),
+    }), body);
+    const accounts = await this.ctx.db.providerAccount.findMany({
+      where: { workspaceId: actor.workspaceId, enabled: true, deletedAt: null, connection: 'CONNECTED' },
+      select: {
+        ...accountPublic, quotaSnapshots: { orderBy: { observedAt: 'desc' }, take: 20 },
+      },
+    });
+    const items = accounts.filter(account => {
+      const file = account.quotaSnapshots.find(entry => entry.metric === 'max-file-bytes');
+      const count = account.quotaSnapshots.find(entry => entry.metric === 'max-files');
+      const max = account.quotaSnapshots.find(entry => entry.metric === 'project-usage');
+      return !(file?.limit != null && data.maxFileSize != null && data.maxFileSize > file.limit) &&
+        !(count?.limit != null && data.fileCount > count.limit) &&
+        !(max?.limit != null && max.used != null && max.used >= max.limit);
+    });
+    if (data.region) items.sort((a, b) => Number(b.region === data.region || b.area === data.region) - Number(a.region === data.region || a.area === data.region));
+    return { items, cost: 'UNKNOWN' };
+  }
+
+  @Get('provider-accounts')
+  async accounts(@Req() request: Request, @Query() query: Request['query']) {
+    const actor = await this.ctx.identity(request, 'accounts:read');
+    return paginated(await this.ctx.db.providerAccount.findMany({
+      where: { workspaceId: actor.workspaceId, deletedAt: null }, select: accountPublic,
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], ...pageQuery(query),
+    }), page(query).limit);
+  }
+
+  @Post('provider-accounts')
+  async createAccount(@Req() request: Request, @Body() body: unknown) {
+    const actor = await this.ctx.identity(request, 'accounts:write');
+    const { token, ...details } = parse(accountInput, body);
+    checkAccount(details);
+    const identity = { id: randomUUID(), workspaceId: actor.workspaceId, provider: details.provider };
+    return this.ctx.db.$transaction(async tx => {
+      const account = await tx.providerAccount.create({
+        data: {
+          ...details, ...identity,
+          credential: { create: { ...this.ctx.cipher.seal(token, credentialContext(identity)), masked: maskedToken(token) } },
+        },
+        select: accountPublic,
+      });
+      await this.ctx.audit(actor, request, 'account.create', account.id, tx);
+      return account;
+    });
+  }
+
+  @Patch('provider-accounts/:id')
+  async updateAccount(@Req() request: Request, @Param('id') id: string, @Body() body: unknown) {
+    const actor = await this.ctx.identity(request, 'accounts:write');
+    const account = await accountIn(this.ctx, actor, id);
+    const { token, ...details } = parse(z.object({ name: name.optional(), token: accountInput.shape.token.optional(), enabled: z.boolean().optional() }), body);
+    if (account.sourceAccountId && (token || details.enabled === true)) throw new ApiError(409, 'SHARED_ACCOUNT', '共享账户的凭证与启用状态由所有者维护');
+    const credential = token ? { ...this.ctx.cipher.seal(token, credentialContext(account)), masked: maskedToken(token) } : undefined;
+    return this.ctx.db.$transaction(async tx => {
+      const result = await tx.providerAccount.update({
+        where: { id: account.id, deletedAt: null },
+        data: { ...details, ...(credential ? { connection: 'UNTESTED', credential: { upsert: { create: credential, update: credential } } } : {}) },
+        select: accountPublic,
+      });
+      if (!account.sourceAccountId && (details.enabled === false || token)) {
+        const linked = await tx.providerAccount.findMany({ where: { sourceAccountId: id, deletedAt: null } });
+        for (const grant of linked) {
+          const reencrypted = token ? { ...this.ctx.cipher.seal(token, credentialContext(grant)), masked: maskedToken(token) } : undefined;
+          await tx.providerAccount.update({
+            where: { id: grant.id }, data: {
+              ...(details.enabled === false ? { enabled: false } : {}),
+              ...(reencrypted ? { connection: 'UNTESTED', credential: { upsert: { create: reencrypted, update: reencrypted } } } : {}),
+            },
+          });
+        }
+      }
+      await this.ctx.audit(actor, request, 'account.update', id, tx);
+      return result;
+    });
+  }
+
+  @Delete('provider-accounts/:id')
+  async deleteAccount(@Req() request: Request, @Param('id') id: string) {
+    const actor = await this.ctx.identity(request, 'accounts:write');
+    await accountIn(this.ctx, actor, id);
+    return this.ctx.db.$transaction(async tx => {
+      await tx.$queryRaw(Prisma.sql`SELECT id FROM provider_accounts WHERE id = CAST(${id} AS uuid) FOR UPDATE`);
+      const copies = await tx.providerAccount.findMany({ where: { sourceAccountId: id }, select: { id: true } });
+      const ids = [id, ...copies.map(copy => copy.id)];
+      await tx.providerAccount.updateMany({ where: { id: { in: ids } }, data: { enabled: false, deletedAt: new Date() } });
+      await tx.providerCredential.deleteMany({ where: { accountId: { in: ids } } });
+      await this.ctx.audit(actor, request, 'account.delete-local', id, tx);
+      return { success: true };
+    });
+  }
+
+  @Post('provider-accounts/:id/share')
+  async share(@Req() request: Request, @Param('id') id: string, @Body() body: unknown) {
+    const actor = await this.ctx.identity(request, 'accounts:write');
+    if (!actor.user.globalAdmin || !actor.sessionId) throw new ApiError(403, 'FORBIDDEN', '共享账户仅由平台管理员配置');
+    parse(uuid, id);
+    const { workspaceId } = parse(z.object({ workspaceId: uuid, confirmTerms: z.literal(true) }), body);
+    if (workspaceId === actor.workspaceId) throw new ApiError(400, 'INVALID_INPUT', '请选择另一工作空间');
+    if (!await this.ctx.db.workspace.findUnique({ where: { id: workspaceId }, select: { id: true } })) throw missing();
+    return this.ctx.db.$transaction(async tx => {
+      await tx.$queryRaw(Prisma.sql`SELECT id FROM provider_accounts WHERE id = CAST(${id} AS uuid) AND "workspaceId" = CAST(${actor.workspaceId} AS uuid) FOR UPDATE`);
+      const source = await tx.providerAccount.findFirst({
+        where: { id, workspaceId: actor.workspaceId, enabled: true, deletedAt: null, sourceAccountId: null },
+        include: { credential: true },
+      });
+      if (!source?.credential) throw missing();
+      const existing = await tx.providerAccount.findUnique({ where: { workspaceId_sourceAccountId: { workspaceId, sourceAccountId: id } } });
+      const context = { id: existing?.id ?? randomUUID(), workspaceId, provider: source.provider };
+      const token = this.ctx.cipher.open(source.credential, credentialContext(source));
+      const credential = { ...this.ctx.cipher.seal(token, credentialContext(context)), masked: maskedToken(token) };
+      const details = {
+        name: source.name, accountId: source.accountId, region: source.region, area: source.area,
+        enabled: true, deletedAt: null, connection: source.connection,
+      };
+      const result = await tx.providerAccount.upsert({
+        where: { workspaceId_sourceAccountId: { workspaceId, sourceAccountId: id } },
+        create: { ...details, ...context, sourceAccountId: id, credential: { create: credential } },
+        update: { ...details, credential: { upsert: { create: credential, update: credential } } },
+        select: accountPublic,
+      });
+      await this.ctx.audit(actor, request, 'account.share', result.id, tx);
+      return result;
+    });
+  }
+
+  @Delete('provider-accounts/:id/share/:workspaceId')
+  async revokeGrant(@Req() request: Request, @Param('id') id: string, @Param('workspaceId') workspaceId: string) {
+    const actor = await this.ctx.identity(request, 'accounts:write');
+    if (!actor.user.globalAdmin || !actor.sessionId) throw new ApiError(403, 'FORBIDDEN', '共享账户仅由平台管理员配置');
+    await accountIn(this.ctx, actor, id);
+    parse(uuid, workspaceId);
+    return this.ctx.db.$transaction(async tx => {
+      const grant = await tx.providerAccount.update({
+        where: { workspaceId_sourceAccountId: { workspaceId, sourceAccountId: id } }, data: { enabled: false, deletedAt: new Date() },
+      });
+      await tx.providerCredential.deleteMany({ where: { accountId: grant.id } });
+      await this.ctx.audit(actor, request, 'account.share-revoke', grant.id, tx);
+      return { success: true };
+    });
+  }
+
+  @Post('provider-accounts/:id/test')
+  async testAccount(@Req() request: Request, @Param('id') id: string) {
+    const actor = await this.ctx.identity(request, 'accounts:write');
+    const account = await accountIn(this.ctx, actor, id);
+    await this.ctx.throttle('account-test:' + actor.workspaceId, 30, 60);
+    const lastCheckedAt = new Date();
+    let code: string | undefined;
+    try {
+      if (!account.credential) throw missing();
+      const result = await getProvider(account.provider).test(providerCredentials(account, this.ctx.cipher.open(account.credential, credentialContext(account))));
+      if (result && typeof result === 'object' && 'ok' in result && result.ok === false) code = 'AUTHORIZATION';
+    } catch (error) {
+      code = error instanceof ProviderError ? error.code : 'CONNECTION_ERROR';
+    }
+    const connection = code ? 'ERROR' : 'CONNECTED';
+    await this.ctx.db.providerAccount.updateMany({ where: { id, credential: { updatedAt: account.credential?.updatedAt } }, data: { connection, lastCheckedAt } });
+    await this.ctx.audit(actor, request, code ? 'account.test-failed' : 'account.test-passed', id);
+    return { id, connection, lastCheckedAt, code };
+  }
+
+  @Get('provider-accounts/:id/remote-projects')
+  async remoteProjects(@Req() request: Request, @Param('id') id: string) {
+    const actor = await this.ctx.identity(request, 'accounts:read');
+    const account = await accountIn(this.ctx, actor, id);
+    if (!account.enabled || !account.credential) throw new ApiError(409, 'ACCOUNT_DISABLED', '该账户目前不可用');
+    if (account.sourceAccountId) {
+      const targets = await this.ctx.db.deploymentTarget.findMany({
+        where: { workspaceId: actor.workspaceId, accountId: id, remoteProjectId: { not: null }, remoteState: 'ACTIVE' },
+      });
+      return { items: targets.map(target => ({ id: target.remoteProjectId!, name: target.name, source: 'STATIC' as const, url: target.url ?? undefined })) };
+    }
+    return { items: await getProvider(account.provider).listProjects(providerCredentials(account, this.ctx.cipher.open(account.credential, credentialContext(account)))) };
+  }
+
+  @Post('provider-accounts/:id/sync')
+  async syncAccount(@Req() request: Request, @Param('id') id: string) {
+    const actor = await this.ctx.identity(request, 'accounts:write');
+    const account = await accountIn(this.ctx, actor, id);
+    const { items } = await this.remoteProjects(request, id);
+    await this.ctx.db.providerQuotaSnapshot.create({ data: { accountId: id, metric: 'project-usage', source: account.sourceAccountId ? 'PLATFORM_COUNT' : 'PROVIDER_API', used: items.length } });
+    await this.ctx.audit(actor, request, 'account.sync', id);
+    return { items };
+  }
+
+  @Patch('provider-accounts/:id/quota')
+  async configureQuota(@Req() request: Request, @Param('id') id: string, @Body() body: unknown) {
+    const actor = await this.ctx.identity(request, 'accounts:write');
+    await accountIn(this.ctx, actor, id);
+    const input = parse(z.object({
+      metric: z.enum(['project-usage', 'max-files', 'max-file-bytes', 'artifact-bytes']),
+      limit: z.number().int().positive().max(2147483647),
+    }), body);
+    const result = await this.ctx.db.providerQuotaSnapshot.create({
+      data: { ...input, accountId: id, source: 'ADMIN_CONFIG' },
+    });
+    await this.ctx.audit(actor, request, 'account.quota-update', id);
+    return result;
+  }
+
+  @Get('provider-accounts/:id/quota')
+  async quota(@Req() request: Request, @Param('id') id: string) {
+    const actor = await this.ctx.identity(request, 'accounts:read');
+    await accountIn(this.ctx, actor, id);
+    const items = await this.ctx.db.providerQuotaSnapshot.findMany({ where: { accountId: id }, distinct: ['metric', 'source'], orderBy: { observedAt: 'desc' } });
+    return { items, source: items.length ? undefined : 'UNKNOWN' };
+  }
+}
