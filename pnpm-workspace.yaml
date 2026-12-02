@@ -1,0 +1,19 @@
+packages:
+  - apps/*
+  - packages/*
+  - packages/providers/*
+onlyBuiltDependencies:
+  - '@prisma/engines'
+  - esbuild
+  - msgpackr-extract
+  - prisma
+  - sharp
+  - workerd
+
+overrides:
+  '@nestjs/swagger>path-to-regexp': 8.4.0
+  '@nestjs/swagger>lodash': 4.18.1
+  '@nestjs/swagger>js-yaml': 4.3.2
+  '@prisma/config>effect': 3.22.1
+  'miniflare>ws': 8.23.0
+  '@edgeone/makers-sdk>minimatch': 11.0.8

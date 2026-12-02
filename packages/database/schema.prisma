@@ -1,0 +1,445 @@
+generator client {
+  provider = "prisma-client"
+  output = "./generated"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Role {
+  ADMIN
+  DEVELOPER
+  MEMBER
+  VIEWER
+}
+enum Routing {
+  STATIC
+  SPA
+}
+enum DeploymentMode {
+  PRODUCTION
+  PREVIEW
+}
+enum DeploymentStatus {
+  QUEUED
+  VALIDATING
+  PREPARING
+  UPLOADING
+  DEPLOYING
+  VERIFYING
+  SUCCESS
+  FAILED
+  CANCELED
+  UNKNOWN
+}
+
+model User {
+  id           String            @id @default(uuid()) @db.Uuid
+  email        String            @unique
+  name         String
+  passwordHash String
+  globalAdmin  Boolean           @default(false)
+  active       Boolean           @default(true)
+  createdAt    DateTime          @default(now()) @db.Timestamptz
+  memberships  WorkspaceMember[]
+  sessions     UserSession[]
+  tokens       ApiToken[]
+
+  @@map("users")
+}
+model UserSession {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @db.Uuid
+  user      User      @relation(fields: [userId], references: [id])
+  digest    String    @unique
+  expiresAt DateTime  @db.Timestamptz
+  revokedAt DateTime? @db.Timestamptz
+  createdAt DateTime  @default(now()) @db.Timestamptz
+
+  @@index([userId, expiresAt])
+  @@map("user_sessions")
+}
+model Workspace {
+  id          String                  @id @default(uuid()) @db.Uuid
+  name        String
+  slug        String                  @unique
+  createdAt   DateTime                @default(now()) @db.Timestamptz
+  members     WorkspaceMember[]
+  projects    Project[]
+  categories  ProjectCategory[]
+  accounts    ProviderAccount[]
+  uploads     Upload[]
+  tokens      ApiToken[]
+  webhooks    WebhookEndpoint[]
+
+  @@map("workspaces")
+}
+model WorkspaceMember {
+  workspaceId String    @db.Uuid
+  userId      String    @db.Uuid
+  role        Role
+  workspace   Workspace @relation(fields: [workspaceId], references: [id])
+  user        User      @relation(fields: [userId], references: [id])
+  createdAt   DateTime  @default(now()) @db.Timestamptz
+
+  @@id([workspaceId, userId])
+  @@index([userId])
+  @@map("workspace_members")
+}
+model ProjectCategory {
+  id          String    @id @default(uuid()) @db.Uuid
+  workspaceId String    @db.Uuid
+  workspace   Workspace @relation(fields: [workspaceId], references: [id])
+  name        String
+  projects    Project[]
+
+  @@unique([workspaceId, name])
+  @@map("project_categories")
+}
+model Project {
+  id          String            @id @default(uuid()) @db.Uuid
+  workspaceId String            @db.Uuid
+  workspace   Workspace         @relation(fields: [workspaceId], references: [id])
+  creatorId   String            @db.Uuid
+  slug        String
+  name        String
+  description String            @default("")
+  tags        String[]          @default([])
+  categoryId  String?           @db.Uuid
+  category    ProjectCategory?  @relation(fields: [categoryId], references: [id])
+  routing     Routing           @default(STATIC)
+  archivedAt  DateTime?         @db.Timestamptz
+  deletedAt   DateTime?         @db.Timestamptz
+  createdAt   DateTime          @default(now()) @db.Timestamptz
+  updatedAt   DateTime          @updatedAt @db.Timestamptz
+  versions    ProjectVersion[]
+  targets     DeploymentTarget[]
+  batches     DeploymentBatch[]
+  favorites   ProjectFavorite[]
+
+  @@unique([workspaceId, id])
+  @@index([workspaceId, deletedAt, createdAt])
+  @@map("projects")
+}
+model ProjectFavorite {
+  projectId String  @db.Uuid
+  project   Project @relation(fields: [projectId], references: [id])
+  userId    String  @db.Uuid
+
+  @@id([projectId, userId])
+  @@map("project_favorites")
+}
+model Upload {
+  id          String    @id @default(uuid()) @db.Uuid
+  workspaceId String    @db.Uuid
+  workspace   Workspace @relation(fields: [workspaceId], references: [id])
+  userId      String    @db.Uuid
+  filename    String
+  size        Int
+  stagedKey   String    @unique
+  expiresAt   DateTime  @db.Timestamptz
+  writtenAt   DateTime? @db.Timestamptz
+  createdAt   DateTime  @default(now()) @db.Timestamptz
+  artifact    Artifact?
+
+  @@index([workspaceId, expiresAt])
+  @@map("uploads")
+}
+model Artifact {
+  id          String           @id @default(uuid()) @db.Uuid
+  workspaceId String           @db.Uuid
+  uploadId    String           @unique @db.Uuid
+  upload      Upload           @relation(fields: [uploadId], references: [id])
+  filename    String
+  originalKey String           @unique
+  contentKey  String           @unique
+  sha256      String
+  fileCount   Int
+  totalBytes  Int
+  manifest    Json
+  createdAt   DateTime         @default(now()) @db.Timestamptz
+  versions    ProjectVersion[]
+
+  @@unique([workspaceId, id])
+  @@index([workspaceId, createdAt])
+  @@map("artifacts")
+}
+model ProjectVersion {
+  id          String            @id @default(uuid()) @db.Uuid
+  workspaceId String            @db.Uuid
+  projectId   String            @db.Uuid
+  project     Project           @relation(fields: [projectId], references: [id])
+  artifactId  String            @db.Uuid
+  artifact    Artifact          @relation(fields: [artifactId], references: [id])
+  uploaderId  String            @db.Uuid
+  number      Int
+  routing     Routing
+  message     String            @default("")
+  createdAt   DateTime          @default(now()) @db.Timestamptz
+  deletedAt   DateTime?         @db.Timestamptz
+  batches     DeploymentBatch[]
+
+  @@unique([projectId, number])
+  @@unique([projectId, artifactId])
+  @@unique([workspaceId, projectId, id])
+  @@index([workspaceId, projectId, deletedAt])
+  @@map("project_versions")
+}
+model ProviderAccount {
+  id              String                 @id @default(uuid()) @db.Uuid
+  workspaceId     String                 @db.Uuid
+  workspace       Workspace              @relation(fields: [workspaceId], references: [id])
+  provider        String
+  name            String
+  sourceAccountId String? @db.Uuid
+  accountId       String?
+  region          String?
+  area            String?
+  enabled         Boolean                @default(true)
+  connection      String                 @default("UNTESTED")
+  lastCheckedAt   DateTime?              @db.Timestamptz
+  deletedAt       DateTime?              @db.Timestamptz
+  createdAt       DateTime               @default(now()) @db.Timestamptz
+  credential      ProviderCredential?
+  targets         DeploymentTarget[]
+  quotaSnapshots  ProviderQuotaSnapshot[]
+
+  @@unique([workspaceId, id])
+  @@unique([workspaceId, sourceAccountId])
+  @@index([workspaceId, deletedAt])
+  @@map("provider_accounts")
+}
+model ProviderCredential {
+  accountId  String          @id @db.Uuid
+  account    ProviderAccount @relation(fields: [accountId], references: [id])
+  ciphertext String
+  nonce      String
+  tag        String
+  keyVersion Int
+  masked     String
+  updatedAt  DateTime        @updatedAt @db.Timestamptz
+
+  @@map("provider_credentials")
+}
+model ProviderQuotaSnapshot {
+  id         String          @id @default(uuid()) @db.Uuid
+  accountId  String          @db.Uuid
+  account    ProviderAccount @relation(fields: [accountId], references: [id])
+  metric     String
+  source     String
+  used       Int?
+  limit      Int?
+  observedAt DateTime        @default(now()) @db.Timestamptz
+
+  @@index([accountId, metric, observedAt])
+  @@map("provider_quota_snapshots")
+}
+model DeploymentTarget {
+  id                  String           @id @default(uuid()) @db.Uuid
+  workspaceId         String           @db.Uuid
+  projectId           String           @db.Uuid
+  project             Project          @relation(fields: [projectId], references: [id])
+  accountId           String           @db.Uuid
+  account             ProviderAccount  @relation(fields: [accountId], references: [id])
+  provider            String
+  name                String
+  identity            String           @unique
+  remoteIdentity      String?          @unique
+  remoteProjectId     String?
+  remoteState         String           @default("ACTIVE")
+  currentDeploymentId String?          @db.Uuid
+  currentVersionId    String?          @db.Uuid
+  currentRemoteVersionId String?
+  url                 String?
+  createdAt           DateTime         @default(now()) @db.Timestamptz
+  updatedAt           DateTime         @updatedAt @db.Timestamptz
+  deployments         Deployment[]
+  domains             Domain[]
+
+  @@unique([workspaceId, projectId, id])
+  @@index([workspaceId, projectId])
+  @@map("deployment_targets")
+}
+model DeploymentBatch {
+  id             String         @id @default(uuid()) @db.Uuid
+  workspaceId    String         @db.Uuid
+  projectId      String         @db.Uuid
+  project        Project        @relation(fields: [projectId], references: [id])
+  versionId      String         @db.Uuid
+  version        ProjectVersion @relation(fields: [versionId], references: [id])
+  userId         String         @db.Uuid
+  idempotencyKey String
+  fingerprint    String
+  mode           DeploymentMode @default(PRODUCTION)
+  createdAt      DateTime       @default(now()) @db.Timestamptz
+  deployments    Deployment[]
+
+  @@unique([workspaceId, projectId, idempotencyKey])
+  @@unique([workspaceId, projectId, versionId, id])
+  @@index([workspaceId, createdAt])
+  @@map("deployment_batches")
+}
+model Deployment {
+  id                 String           @id @default(uuid()) @db.Uuid
+  workspaceId        String           @db.Uuid
+  projectId          String           @db.Uuid
+  batchId            String           @db.Uuid
+  batch              DeploymentBatch  @relation(fields: [batchId], references: [id])
+  targetId           String           @db.Uuid
+  target             DeploymentTarget @relation(fields: [targetId], references: [id])
+  versionId          String           @db.Uuid
+  provider           String
+  mode               DeploymentMode
+  status             DeploymentStatus @default(QUEUED)
+  generation         Int              @default(1)
+  attempts           Int              @default(0)
+  nextRunAt          DateTime         @default(now()) @db.Timestamptz
+  leaseUntil         DateTime?        @db.Timestamptz
+  leaseToken         String?          @db.Uuid
+  writeStarted       Boolean          @default(false)
+  rollbackRemoteDeploymentId String?
+  rollbackRemoteVersionId String?
+  remoteProjectId    String?
+  remoteVersionId    String?
+  remoteDeploymentId String?
+  url                String?
+  previewUrl         String?
+  errorCode          String?
+  verifiedAt         DateTime?        @db.Timestamptz
+  createdAt          DateTime         @default(now()) @db.Timestamptz
+  updatedAt          DateTime         @updatedAt @db.Timestamptz
+  finishedAt         DateTime?        @db.Timestamptz
+  logs               DeploymentLog[]
+  outbox             DeploymentOutbox[]
+
+  @@unique([targetId, id])
+  @@unique([batchId, targetId])
+  @@index([targetId, remoteDeploymentId])
+  @@index([workspaceId, status, createdAt])
+  @@index([status, nextRunAt, leaseUntil])
+  @@map("deployments")
+}
+model DeploymentLog {
+  id           Int        @id @default(autoincrement())
+  deploymentId String    @db.Uuid
+  deployment   Deployment @relation(fields: [deploymentId], references: [id])
+  stage        String
+  level        String
+  message      String
+  createdAt    DateTime   @default(now()) @db.Timestamptz
+
+  @@index([deploymentId, id])
+  @@map("deployment_logs")
+}
+model DeploymentOutbox {
+  deploymentId String     @db.Uuid
+  deployment   Deployment @relation(fields: [deploymentId], references: [id])
+  generation   Int
+  dueAt        DateTime   @default(now()) @db.Timestamptz
+  sentAt       DateTime?  @db.Timestamptz
+
+  @@id([deploymentId, generation])
+  @@index([sentAt, dueAt])
+  @@map("deployment_outbox")
+}
+model Domain {
+  id          String           @id @default(uuid()) @db.Uuid
+  workspaceId String           @db.Uuid
+  targetId    String           @db.Uuid
+  target      DeploymentTarget @relation(fields: [targetId], references: [id])
+  hostname    String           @unique
+  remoteId    String?
+  status      String           @default("PENDING")
+  dnsStatus   String           @default("UNKNOWN")
+  tlsStatus   String           @default("UNKNOWN")
+  records     Json?
+  createdAt   DateTime         @default(now()) @db.Timestamptz
+
+  @@index([workspaceId, targetId])
+  @@map("domains")
+}
+model ApiToken {
+  id          String    @id @default(uuid()) @db.Uuid
+  workspaceId String    @db.Uuid
+  workspace   Workspace @relation(fields: [workspaceId], references: [id])
+  userId      String    @db.Uuid
+  user        User      @relation(fields: [userId], references: [id])
+  name        String
+  prefix      String
+  digest      String    @unique
+  scopes      String[]
+  expiresAt   DateTime  @db.Timestamptz
+  revokedAt   DateTime? @db.Timestamptz
+  createdAt   DateTime  @default(now()) @db.Timestamptz
+
+  @@index([workspaceId, expiresAt])
+  @@map("api_tokens")
+}
+model WebhookEndpoint {
+  id          String    @id @default(uuid()) @db.Uuid
+  workspaceId String    @db.Uuid
+  workspace   Workspace @relation(fields: [workspaceId], references: [id])
+  url         String
+  secret      Json
+  events      String[]
+  enabled     Boolean   @default(true)
+  createdAt   DateTime  @default(now()) @db.Timestamptz
+
+  @@index([workspaceId])
+  deliveries WebhookDelivery[]
+
+  @@map("webhook_endpoints")
+}
+model AuditLog {
+  id          String   @id @default(uuid()) @db.Uuid
+  workspaceId String?  @db.Uuid
+  userId      String?  @db.Uuid
+  action      String
+  resourceId  String?
+  requestId   String?
+  createdAt   DateTime @default(now()) @db.Timestamptz
+
+  @@index([workspaceId, createdAt])
+  @@map("audit_logs")
+}
+model SystemSetting {
+  key       String   @id
+  value     Json
+  updatedAt DateTime @updatedAt @db.Timestamptz
+
+  @@map("system_settings")
+}
+
+model WebhookDelivery {
+  id           String          @id @default(uuid()) @db.Uuid
+  endpointId   String          @db.Uuid
+  endpoint     WebhookEndpoint @relation(fields: [endpointId], references: [id])
+  event        String
+  deploymentId String         @db.Uuid
+  status       String          @default("PENDING")
+  attempts     Int             @default(0)
+  nextRunAt    DateTime        @default(now()) @db.Timestamptz
+  leaseToken   String?         @db.Uuid
+  leaseUntil   DateTime?       @db.Timestamptz
+  finishedAt   DateTime?       @db.Timestamptz
+
+  @@unique([endpointId, event, deploymentId])
+  @@index([finishedAt, nextRunAt, leaseUntil])
+  @@map("webhook_deliveries")
+}
+
+model ProjectReport {
+  id          String    @id @default(uuid()) @db.Uuid
+  workspaceId String    @db.Uuid
+  projectId   String    @db.Uuid
+  reporterId  String    @db.Uuid
+  reason      String
+  status      String    @default("OPEN")
+  resolution  String?
+  createdAt   DateTime  @default(now()) @db.Timestamptz
+  resolvedAt  DateTime? @db.Timestamptz
+
+  @@index([workspaceId, status, createdAt])
+  @@map("project_reports")
+}

@@ -1,0 +1,11 @@
+{
+  "name": "@560/provider-sdk",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./cloudflare": "./src/cloudflare.ts",
+    "./staging": "./src/staging.ts"
+  }
+}
