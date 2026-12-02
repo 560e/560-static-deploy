@@ -38,4 +38,16 @@ Windows 可使用预装的 Edge，设置 `PLAYWRIGHT_EDGE=1`。Playwright 启动
 - Playwright 在 Edge 中用真实本地 API、PostgreSQL 和 Redis 验证登录、上传和数据库入队，并检查 390 像素下的布局。
 - 独立 Worker 启动并完成 Redis 心跳。当前 Windows 环境使用 Redis 5.0.14.1 做兼容冒烟，生产目标 Redis 7.2+ 待部署环境验收。
 - React 深层路由刷新、Three.js 模型及 PNG 纹理均在浏览器中检查通过。生产构建、类型检查、ESLint 和生产依赖审计通过。
-- Cloudflare Workers 附带固定版本 Wrangler 的 Windows dry-run。三家云账户、R2、外部 HTTPS、域名、正式回滚、Docker 实际运行和 Debian 13 运行待专用环境验收。
+- Cloudflare Workers 附带固定版本 Wrangler 的 Windows dry-run。云端验证结果见下文。
+
+## Cloudflare Workers 公网验证（2026 年 12 月 2 日，北京时间）
+
+| 输入 | 验证时间 | HTTP 与内容 | 远程部署编号（脱敏） | 公网地址 |
+| --- | --- | --- | --- | --- |
+| `examples/single-html/v1.html` | 19:53 | 平台校验 HTTPS 200 和入口 SHA-256 | `83632133…882b3` | [双版本测试站](https://sd560-verify-1b0bceb320.1010030861.workers.dev/) |
+| `examples/single-html/v2.html` | 19:53 发布，19:55 复查 | 同一地址切换到 V2。HTTPS 200，入口 SHA-256 与原件一致，浏览器样式和按钮脚本正常 | `720ce038…28c6` | [双版本测试站](https://sd560-verify-1b0bceb320.1010030861.workers.dev/) |
+| `五六零AI小镇_离线版.html` 桌面原件 | 20:00 | HTTPS 200，`text/html`，1,345,475 字节，SHA-256 与原件一致 | `a8991f1d…18c7` | [AI 小镇离线版](https://560-ai-town-offline-test-9bb5bfd0e0.1010030861.workers.dev/) |
+
+AI 小镇使用独立的 Workers 测试目标。浏览器验证了进入 3D 场景、从街区菜单前往 AI 学院、打开学院介绍、切换视角和返回全景。移动端和音频未纳入这轮点测。
+
+V1 浏览器交互和回滚待复测。Pages、EdgeOne、R2、域名、Docker 和 Debian 13 的专用环境验收仍待执行。
