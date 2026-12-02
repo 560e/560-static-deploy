@@ -193,7 +193,7 @@ export function Workbench({ initialSiteSettings }: { initialSiteSettings: SiteSe
   switch (parts[0]) {
     case undefined: screen = <Dashboard workspace={workspace} />; break;
     case "projects":
-      screen = newProject ? <NewProject workspace={workspace} /> : parts[1] ? <ProjectDetail key={pathname} workspace={workspace} id={parts[1]} /> : <Projects workspace={workspace} />;
+      screen = newProject ? <NewProject key={workspace.id} workspace={workspace} /> : parts[1] ? <ProjectDetail key={pathname} workspace={workspace} id={parts[1]} /> : <Projects workspace={workspace} />;
       break;
     case "deployments":
       screen = parts[1] === "new" ? <ReleaseWizard key={pathname} workspace={workspace} projectId={parts[2]} versionId={parts[3]} /> :

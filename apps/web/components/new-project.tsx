@@ -6,15 +6,17 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type FormEvent, useRef, useState } from "react";
 import { api, errorText, items } from "../lib/api";
-import { derivePublishBranch, documentationPresets, documentationWorkflow, type DocumentationFramework } from "../lib/documentation-presets";
+import { branchRefPrefix, derivePublishBranch, documentationPresets, documentationWorkflow, maxPublishBranchLength, type DocumentationFramework } from "../lib/documentation-presets";
 import { canWrite, defaultProjectType, providerNames, type Account, type Project, type Provider, type Target, type Workspace } from "../lib/models";
 import { Button } from "./button";
+import { cloudBaseBody, CloudBaseEndpointFields, type CloudBaseUrls } from "./project-backend";
 import { Empty, Field, Go, Header, Loading, Problem, SectionHead } from "./ui";
 
 type ProjectTemplate = "STATIC" | "SPA" | DocumentationFramework;
 
 const projectSlugPattern = /^[a-z0-9](?:[a-z0-9-]{0,47}[a-z0-9])?$/;
 const workflowFile = "560-docs.yml";
+const emptyBackend: CloudBaseUrls = { previewUrl: "", productionUrl: "" };
 
 export function NewProject({ workspace }: { workspace: Workspace }) {
   return <div className="page-column">
@@ -41,11 +43,14 @@ function ProjectForm({ workspace }: { workspace: Workspace }) {
   const [confirmation, setConfirmation] = useState("");
   const [project, setProject] = useState<Project>();
   const [target, setTarget] = useState<Target>();
+  const [linkBackend, setLinkBackend] = useState(false);
+  const [backendUrls, setBackendUrls] = useState<CloudBaseUrls>(emptyBackend);
   const [busy, setBusy] = useState("");
   const [failure, setFailure] = useState("");
   const [saved, setSaved] = useState(false);
   const [clipboard, setClipboard] = useState("");
   const submitting = useRef(false);
+  const backendAttempted = useRef(false);
   const framework = template === "VITEPRESS" || template === "VUEPRESS" ? template : undefined;
   const preset = framework && documentationPresets[framework];
   const projectSlug = project?.slug ?? slug;
@@ -53,6 +58,8 @@ function ProjectForm({ workspace }: { workspace: Workspace }) {
   const publishBranch = publishBranchOverride ?? (validSlug ? derivePublishBranch(projectSlug) : "");
   const enableAutomation = Boolean(framework && autoSync);
   const projectHref = project && "/projects/" + encodeURIComponent(project.id);
+  const backend = cloudBaseBody(linkBackend ? backendUrls : emptyBackend);
+  const hasBackend = Boolean(backend.previewUrl || backend.productionUrl);
 
   const catalog = useQuery({
     queryKey: ["project-creation-accounts", workspaceId],
@@ -94,8 +101,13 @@ function ProjectForm({ workspace }: { workspace: Workspace }) {
         void queryClient.invalidateQueries({ queryKey: ["projects", workspaceId] });
         void queryClient.invalidateQueries({ queryKey: ["dashboard", workspaceId] });
       }
+      if (hasBackend || backendAttempted.current) {
+        setBusy("正在保存后端配置…");
+        backendAttempted.current = true;
+        await api(path + "/backend", workspaceId, { method: "PUT", body: backend });
+      }
       if (!enableAutomation) {
-        router.replace(path);
+        router.replace(hasBackend ? path + "?tab=backend" : path);
         return;
       }
       setBusy("正在准备托管目标…");
@@ -105,7 +117,7 @@ function ProjectForm({ workspace }: { workspace: Workspace }) {
       const token = String(fields.get("token") ?? "").trim();
       await api(path + "/github-source", workspaceId, { method: "PUT", body: {
         owner: String(fields.get("owner") ?? "").trim(), repository: String(fields.get("repository") ?? "").trim(),
-        ref: publishBranch.trim(), directory: ".", targetIds: [deploymentTarget.id], mode: "PRODUCTION",
+        ref: branchRefPrefix + publishBranch.trim(), directory: ".", targetIds: [deploymentTarget.id], mode: "PRODUCTION",
         autoSync: true, confirmProduction: confirmation, ...(token ? { token } : {}),
       } });
       setSaved(true);
@@ -199,13 +211,31 @@ function ProjectForm({ workspace }: { workspace: Workspace }) {
         </fieldset>
       </section>}
 
+      {!saved && <section className="panel form-panel">
+        <SectionHead title="外部后端" />
+        <fieldset className="field-group" disabled={Boolean(busy)}>
+          <legend>后端服务</legend>
+          <div className="field-group-body">
+            <label className="check-option">
+              <input type="checkbox" checked={linkBackend} onChange={event => setLinkBackend(event.target.checked)} />
+              关联腾讯云 CloudBase
+            </label>
+            {linkBackend && <>
+              <CloudBaseEndpointFields urls={backendUrls} onChange={setBackendUrls} />
+              <p className="muted">可只填写一个环境。创建项目后可在「外部后端」分别测试。</p>
+            </>}
+          </div>
+        </fieldset>
+      </section>}
+
       <Problem message={failure} />
       {saved && <div className="notice good" role="status"><CheckCircle2 size={17} />项目已创建，GitHub 自动发布配置已保存。将工作流提交到源码分支后，就可以生成首个产物。</div>}
       <div className="inline-actions">
         {!saved && <Button variant="primary" type="submit" disabled={Boolean(busy) || !ready}>
-          {busy || (project ? enableAutomation ? "重试 GitHub 配置" : "查看项目" : "创建项目")}
+          {busy || (project ? enableAutomation && !hasBackend ? "重试 GitHub 配置" : "重试项目配置" : "创建项目")}
         </Button>}
         {projectHref && (saved || failure) && <Go href={projectHref}>{saved ? "查看项目" : "查看已创建的项目"}</Go>}
+        {projectHref && saved && hasBackend && <Go href={projectHref + "?tab=backend"}>测试后端连通性</Go>}
       </div>
     </div>
 
@@ -222,7 +252,7 @@ function ProjectForm({ workspace }: { workspace: Workspace }) {
             setSourceBranch(event.target.value);
             setClipboard("");
           }} /></Field>
-          <Field label="产物分支" help="默认根据项目标识生成。"><input value={publishBranch} maxLength={255} placeholder="560-docs/product-docs" onChange={event => {
+          <Field label="产物分支" help="请使用专供该工作流的新分支。启用自动发布后，平台会同步该分支已有的产物。"><input value={publishBranch} maxLength={maxPublishBranchLength} placeholder="560-docs/product-docs" onChange={event => {
             setPublishBranchOverride(event.target.value || undefined);
             setClipboard("");
           }} /></Field>

@@ -2,13 +2,14 @@
 
 import dynamic from "next/dynamic";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { Activity, Archive, ArrowLeft, ArrowRight, Boxes, CheckCircle2, ChevronRight, Cloud, Download, Flag, Folder, Globe2, HardDrive, Layers3, LayoutGrid, List, Plus, Rocket, Search, Trash2, X } from "lucide-react";
 import { type FormEvent, useCallback, useId, useState } from "react";
 import { api, downloadVersion, errorText, items, useResource } from "../lib/api";
 import { canAdmin, canWrite, defaultProjectType, formatBytes, formatDate, providerNames, webUrl, type Deployment, type Domain, type Project, type Stats, type Target, type Version, type Workspace } from "../lib/models";
 import { DeploymentTable } from "./deployments";
 import { GitHubSource } from "./github-source";
+import { ProjectBackendPanel } from "./project-backend";
 import { ProjectMigration } from "./project-migration";
 import { ProviderUsage } from "./provider-usage";
 import { Empty, External, Field, Go, Header, Loading, NewRelease, Problem, ProviderLabel, ProviderMark, SectionHead, Status, TextLink } from "./ui";
@@ -329,14 +330,15 @@ export function ProjectDetail({ workspace, id }: { workspace: Workspace; id: str
     return { project, targets, versions, deployments: deployments.filter(value => (value.projectId ?? value.project?.id) === id) };
   }, [workspace.id, id, path]);
   const { data, error, loading, reload } = useResource(["project-detail", workspace.id, id], load);
-  const [tab, setTab] = useState("overview");
+  const requestedTab = useSearchParams().get("tab");
+  const [tab, setTab] = useState(requestedTab === "backend" ? "backend" : "overview");
   const [failure, setFailure] = useState("");
   const [busy, setBusy] = useState("");
   const [historyTarget, setHistoryTarget] = useState("");
   const [reported, setReported] = useState(false);
   const tabId = useId();
   const activeHistory = data?.targets.find(target => target.id === historyTarget);
-  const tabs = [{ id: "overview", label: "概览" }, { id: "versions", label: "版本" }, { id: "deployments", label: "发布记录" }, { id: "domains", label: "域名" }, { id: "github", label: "GitHub" }, { id: "migrations", label: "跨平台迁移" }, { id: "settings", label: "设置" }, { id: "report", label: "举报" }];
+  const tabs = [{ id: "overview", label: "概览" }, { id: "versions", label: "版本" }, { id: "deployments", label: "发布记录" }, { id: "domains", label: "域名" }, { id: "github", label: "GitHub" }, { id: "backend", label: "外部后端" }, { id: "migrations", label: "跨平台迁移" }, { id: "settings", label: "设置" }, { id: "report", label: "举报" }];
   if (!data) return <><Go href="/projects" kind="ghost"><ArrowLeft size={16} />返回项目</Go><Problem message={error} retry={reload} />{loading && <Loading />}</>;
   const { project, targets, versions, deployments } = data;
   const release = "/deployments/new/" + project.id;
@@ -413,6 +415,7 @@ export function ProjectDetail({ workspace, id }: { workspace: Workspace; id: str
       {activeHistory && <TargetHistory workspace={workspace} target={activeHistory} />}
     </div>}
     {tab === "github" && <GitHubSource workspace={workspace} project={project} targets={targets} versions={versions} reloadProject={reload} />}
+    {tab === "backend" && <ProjectBackendPanel key={workspace.id + "/" + project.id} workspace={workspace} project={project} />}
     {tab === "migrations" && <ProjectMigration workspace={workspace} project={project} targets={targets} versions={versions} deployments={deployments}
       reloadProject={reload} onDomains={() => selectTab("domains")} />}
     {tab === "domains" && <div className="page-column">{targets.length ? targets.map(target => <TargetDomains key={target.id} workspace={workspace} target={target} />) : <section className="panel"><Empty title="暂无可关联的托管目标" description="完成首次发布后可在这里管理自定义域名。" icon={Globe2} /></section>}</div>}

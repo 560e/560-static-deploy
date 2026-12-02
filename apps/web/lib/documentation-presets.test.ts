@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { derivePublishBranch, documentationPresets, documentationWorkflow } from './documentation-presets';
+import { derivePublishBranch, documentationPresets, documentationWorkflow, maxPublishBranchLength } from './documentation-presets';
 
 const branches = { sourceBranch: 'release/docs', publishBranch: '560-docs/user-guide' };
 
@@ -25,6 +25,13 @@ describe('documentation presets', () => {
 });
 
 describe('documentation workflow', () => {
+  it('reserves space for the exact branch ref within the GitHub source limit', () => {
+    const options = { framework: 'VITEPRESS', sourceBranch: 'main' } as const;
+    const branch = 'a'.repeat(maxPublishBranchLength);
+    expect(documentationWorkflow({ ...options, publishBranch: branch })).toContain('PUBLISH_REF: "refs/heads/' + branch + '"');
+    expect(() => documentationWorkflow({ ...options, publishBranch: branch + 'a' })).toThrow();
+  });
+
   it.each(['bad\nmain', 'bad\r', 'release/*', 'x/../y', 'x//y', 'dev.lock', 'HEAD', 'x/${{github.token}}'])(
     'rejects an invalid branch in either position: %j',
     branch => {

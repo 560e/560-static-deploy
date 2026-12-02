@@ -4,6 +4,7 @@ import { limits } from '@560/validation';
 import { providerAccountCreateRequest, providerAccountUpdateRequest } from './project-accounts.controller.ts';
 import { githubSourceInput } from './github-source.ts';
 import { githubArchiveInput } from './github-archive.ts';
+import { projectBackendCheckInput, projectBackendInput, projectBackendPatchInput, projectBackendResponse } from './project-backend.controller.ts';
 import { migrationConfirmation, migrationInput } from './project-migrations.controller.ts';
 import { platformUserUpdate } from './platform-operations.controller.ts';
 import { providerRecommendationInput, quotaRequest } from './provider-quota.ts';
@@ -12,6 +13,7 @@ type OpenApiSchema = NonNullable<NonNullable<OpenAPIObject['components']>['schem
 
 const id = z.uuid();
 const routing = z.enum(['STATIC', 'SPA']);
+const backendPath = '/projects/{id}/backend';
 const bodySchemas: { method: 'post' | 'patch' | 'put'; path: string; schema: z.ZodType }[] = [
   { method: 'post', path: '/auth/login', schema: z.object({ email: z.email(), password: z.string().min(1).max(128) }) },
   { method: 'post', path: '/projects', schema: z.object({
@@ -32,6 +34,9 @@ const bodySchemas: { method: 'post' | 'patch' | 'put'; path: string; schema: z.Z
   }) },
   { method: 'put', path: '/projects/{id}/github-source', schema: githubSourceInput },
   { method: 'post', path: '/projects/{id}/github-archive', schema: githubArchiveInput },
+  { method: 'put', path: backendPath, schema: projectBackendInput },
+  { method: 'patch', path: backendPath, schema: projectBackendPatchInput },
+  { method: 'post', path: backendPath + '/check', schema: projectBackendCheckInput },
   { method: 'post', path: '/projects/{id}/migrations', schema: migrationInput },
   { method: 'post', path: '/projects/{id}/migrations/{migrationId}/complete', schema: migrationConfirmation },
   { method: 'patch', path: '/platform/users/{id}', schema: platformUserUpdate },
@@ -64,4 +69,13 @@ export function describeRequests(document: OpenAPIObject) {
     required: true,
     content: { 'application/octet-stream': { schema: { type: 'string', format: 'binary' } } },
   };
+  const backend = document.paths['/api/v1' + backendPath];
+  const check = document.paths['/api/v1' + backendPath + '/check']?.post;
+  const schema = z.toJSONSchema(projectBackendResponse, { target: 'openapi-3.0' }) as unknown as OpenApiSchema;
+  for (const operation of [backend?.get, backend?.put, backend?.patch, check]) {
+    if (operation) operation.responses['200'] = {
+      description: 'CloudBase 预览和生产地址，以及最近一次匿名 HTTPS HEAD 检查结果。即使地址可达，也需另行确认业务接口正常。',
+      content: { 'application/json': { schema } },
+    };
+  }
 }

@@ -21,6 +21,16 @@ enum DeploymentMode {
   PRODUCTION
   PREVIEW
 }
+enum BackendEnvironment {
+  PREVIEW
+  PRODUCTION
+}
+enum BackendCheckStatus {
+  REACHABLE
+  AUTH_REQUIRED
+  HTTP_ERROR
+  UNREACHABLE
+}
 enum DeploymentStatus {
   QUEUED
   VALIDATING
@@ -122,10 +132,25 @@ model Project {
   githubSource GithubSource?
   githubArchive GithubArchive?
   migrations ProjectMigration[]
+  backendEndpoints ProjectBackendEndpoint[]
 
   @@unique([workspaceId, id])
   @@index([workspaceId, deletedAt, createdAt])
   @@map("projects")
+}
+model ProjectBackendEndpoint {
+  workspaceId String             @db.Uuid
+  projectId   String             @db.Uuid
+  project     Project            @relation(fields: [workspaceId, projectId], references: [workspaceId, id])
+  environment BackendEnvironment
+  revision    String             @default(uuid()) @db.Uuid
+  url         String             @db.VarChar(2048)
+  status      BackendCheckStatus?
+  httpStatus  Int?
+  checkedAt   DateTime?          @db.Timestamptz
+
+  @@id([workspaceId, projectId, environment])
+  @@map("project_backend_endpoints")
 }
 model ProjectFavorite {
   projectId String  @db.Uuid

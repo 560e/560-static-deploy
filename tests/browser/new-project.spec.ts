@@ -141,7 +141,7 @@ test('production confirmation gates automatic setup and a source retry reuses th
   expect(targetWrites).toEqual([{ accountId }]);
   expect(sourceWrites).toHaveLength(2);
   expect(sourceWrites[1]).toEqual({
-    owner: 'example-org', repository: 'documentation', ref: '560-docs/product-docs', directory: '.',
+    owner: 'example-org', repository: 'documentation', ref: 'refs/heads/560-docs/product-docs', directory: '.',
     targetIds: [targetId], mode: 'PRODUCTION', autoSync: true, confirmProduction: 'product-docs', token: 'fixture_read_only_token',
   });
   expect(releaseWrites).toEqual([]);

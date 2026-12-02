@@ -1,4 +1,5 @@
 import { lookup } from 'node:dns/promises';
+import { addAbortListener } from 'node:events';
 import { request, type RequestOptions } from 'node:https';
 import { BlockList, isIP } from 'node:net';
 import { checkServerIdentity } from 'node:tls';
@@ -29,9 +30,24 @@ export function publicAddress(address: string, family: number) {
     globalV6.check(address, 'ipv6') && !excluded.check(address, 'ipv6');
 }
 
-export async function publicHttps(url: URL, options: { method?: string; body?: Buffer; headers?: RequestOptions['headers']; maxBytes?: number } = {}) {
+async function lookupBeforeDeadline(hostname: string, signal: AbortSignal) {
+  let cancel!: (error: unknown) => void;
+  const aborted = new Promise<never>((_resolve, reject) => { cancel = reject; });
+  const listener = addAbortListener(signal, () => cancel(signal.reason));
+  try {
+    return await Promise.race([lookup(hostname, { all: true }), aborted]);
+  } finally {
+    listener[Symbol.dispose]();
+  }
+}
+
+export async function publicHttps(url: URL, options: {
+  method?: string; body?: Buffer; headers?: RequestOptions['headers']; maxBytes?: number; timeoutMs?: number;
+} = {}) {
   publicUrl(url.href);
-  const addresses = await lookup(url.hostname, { all: true });
+  const signal = AbortSignal.timeout(options.timeoutMs ?? 12000);
+  const addresses = await lookupBeforeDeadline(url.hostname, signal);
+  signal.throwIfAborted();
   if (!addresses.length || addresses.some(row => !publicAddress(row.address, row.family))) throw new Error('Unsafe DNS result');
   const { address, family } = addresses[0];
   return new Promise<{ status: number; body: Buffer }>((resolve, reject) => {
@@ -40,7 +56,7 @@ export async function publicHttps(url: URL, options: { method?: string; body?: B
       agent: false, method: options.method ?? 'GET',
       headers: { 'User-Agent': '560-Static-Deploy/1.0', ...options.headers, Host: url.host },
       checkServerIdentity: (_host, certificate) => checkServerIdentity(url.hostname, certificate),
-      signal: AbortSignal.timeout(12000),
+      signal,
     }, response => {
       const content: Buffer[] = [];
       let size = 0;

@@ -1,5 +1,8 @@
 export type DocumentationFramework = 'VITEPRESS' | 'VUEPRESS';
 
+export const branchRefPrefix = 'refs/heads/';
+export const maxPublishBranchLength = 255 - branchRefPrefix.length;
+
 export const documentationPresets = {
   VITEPRESS: { label: 'VitePress', outputDirectory: 'docs/.vitepress/dist', command: 'vitepress build docs' },
   VUEPRESS: { label: 'VuePress', outputDirectory: 'docs/.vuepress/dist', command: 'vuepress build docs' },
@@ -45,7 +48,7 @@ export function documentationWorkflow({
   sourceBranch: string;
   publishBranch: string;
 }): string {
-  if (!isWorkflowBranch(sourceBranch) || !isWorkflowBranch(publishBranch)
+  if (!isWorkflowBranch(sourceBranch) || !isWorkflowBranch(publishBranch) || publishBranch.length > maxPublishBranchLength
     || sourceBranch.toLowerCase() === publishBranch.toLowerCase()) {
     throw new Error('源码分支和产物分支必须是不同的有效 Git 分支');
   }
@@ -71,8 +74,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  SOURCE_REF: "refs/heads/${sourceBranch}"
-  PUBLISH_REF: "refs/heads/${publishBranch}"
+  SOURCE_REF: "${branchRefPrefix}${sourceBranch}"
+  PUBLISH_REF: "${branchRefPrefix}${publishBranch}"
   PUBLISH_BRANCH: "${publishBranch}"
   DOCS_DIST: "${preset.outputDirectory}"
 

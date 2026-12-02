@@ -39,13 +39,19 @@ DNS_MANAGED_ZONES='[{"id":"cf-sites","workspaceId":"00000000-0000-4000-8000-0000
 
 在「项目 → 新建项目」选择 VitePress 或 VuePress。预设按仓库根目录的 npm 或 pnpm 锁文件安装依赖，并构建 `docs/` 下的文档。VitePress 默认产物目录为 `docs/.vitepress/dist`，VuePress 为 `docs/.vuepress/dist`。将下载的工作流提交到源码分支的 `.github/workflows/560-docs.yml`。如使用其他源码目录、产物目录或构建命令，先修改生成的工作流。 [VitePress 部署文档](https://vitepress.dev/guide/deploy) · [VuePress 部署文档](https://v2.vuepress.vuejs.org/guide/deployment.html)
 
-工作流在构建成功后把静态文件提交到独立产物分支，默认命名为 `560-docs/<项目标识>`。启用自动同步时选择正式发布的托管账户并输入项目标识。平台读取产物分支的仓库根目录。首次同步需等待工作流成功和下一次轮询，也可以在项目的「GitHub」页签点「立即同步」。通过独立域名的根路径提供站点时，将文档站的 `base` 设为 `/`。
+工作流在构建成功后把静态文件提交到独立产物分支，默认命名为 `560-docs/<项目标识>`。启用自动同步时选择正式发布的托管账户并输入项目标识。平台读取产物分支的仓库根目录，已有内容会在下一次轮询时同步。首次配置请使用专供此工作流的新分支。工作流成功后可以等待下一轮轮询，也可以在项目的「GitHub」页签点「立即同步」。通过独立域名的根路径提供站点时，将文档站的 `base` 设为 `/`。
 
 在项目详情先添加托管目标，再打开「GitHub」填写仓库所有者、仓库、分支或标签和包含 `index.html` 的静态目录。GitHub Pages 项目可填写 `gh-pages` 分支。需要构建的仓库可用 GitHub Actions 产出静态文件并提交到发布分支，发布平台只读取配置的静态目录。
 
 公开仓库可以留空令牌。私有仓库通过表单配置限定到该仓库的 fine-grained token，仓库权限选择 `Contents: Read-only`。令牌保存在服务端的加密配置中。服务端需要能够访问 `api.github.com` 和 `codeload.github.com`。公开仓库较多时也可配置只读令牌，避免多个轮询任务共用出口 IP 的匿名额度。 [GitHub REST API 速率限制](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api)
 
 「立即同步」按当前 Git 引用读取提交和产物，并在项目中生成版本及发布记录。开启自动同步后平台约每 5 分钟检查一次提交，未变化的版本会跳过。正式发布需在保存时输入项目标识确认。托管结果和 HTTPS 检查在发布记录查看。
+
+## 腾讯云 CloudBase 外部后端
+
+在「新建项目」中展开「关联腾讯云 CloudBase」，填写预览或正式环境的公网 HTTPS API 地址。已有项目打开「外部后端」页签可编辑或清空地址。两个环境独立保存各自的测试时间和结果，修改一方地址会清除该环境的旧结果。 [CloudBase HTTP 访问服务](https://docs.cloudbase.net/service/access-cloud-function) · [CloudBase 自定义域名](https://docs.cloudbase.net/service/custom-domain)
+
+保存后按环境测试。平台从服务端发起 HTTPS HEAD 请求，`2xx` 表示已连通，`401` 和 `403` 表示请求已到达且需要认证，其他 HTTP 响应会显示状态码。建议使用支持 HEAD 的健康检查路径。前端构建时按项目环境设置实际请求的 API 地址，前端与 API 跨域时由后端设置允许的站点来源。
 
 ## GitHub 仓库存档
 

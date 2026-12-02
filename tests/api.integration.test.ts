@@ -77,6 +77,43 @@ afterAll(async () => {
   if (storage) await rm(storage, { recursive: true, force: true });
 });
 
+test.skipIf(!enabled)('backend association routes are documented and scoped to project readers and writers', async () => {
+  const login = await call('/auth/login', { method: 'POST', body: {
+    email: 'integration-admin@deploy.test', password: 'integration-only-strong-password',
+  } });
+  const auth = login.response.headers.get('set-cookie')!.split(';')[0];
+  const project = await call('/projects', { method: 'POST', auth, body: { name: 'Backend fixture', slug: 'backend-' + unique() } });
+  expect(project.response.status).toBe(201);
+  const backend = '/projects/' + project.data.id + '/backend';
+  const empty = { url: null, status: null, httpStatus: null, checkedAt: null };
+  const unconfigured = { provider: 'cloudbase', preview: empty, production: empty };
+  expect((await call(backend, { auth })).data).toEqual(unconfigured);
+  const previewUrl = 'https://backend.example.com/api';
+  const saved = await call(backend, { method: 'PUT', auth, body: { previewUrl, productionUrl: null } });
+  expect(saved.response.status).toBe(200);
+  expect(saved.data).toEqual({ ...unconfigured, preview: { ...empty, url: previewUrl } });
+  const productionUrl = 'https://production.example.com/api';
+  const patched = await call(backend, { method: 'PATCH', auth, body: { productionUrl } });
+  expect(patched.response.status).toBe(200);
+  expect(patched.data).toEqual({ ...saved.data, production: { ...empty, url: productionUrl } });
+  const invalidPatch = await call(backend, { method: 'PATCH', auth, body: {} });
+  expect(invalidPatch.response.status).toBe(400);
+  const removedProduction = await call(backend, { method: 'PATCH', auth, body: { productionUrl: null } });
+  expect(removedProduction.data).toEqual(saved.data);
+  const absent = await call(backend + '/check', { method: 'POST', auth, body: { environment: 'PRODUCTION' } });
+  expect(absent.response.status).toBe(400);
+  expect(absent.data.code).toBe('BACKEND_ENDPOINT_NOT_CONFIGURED');
+  const cleared = await call(backend, { method: 'PUT', auth, body: { previewUrl: null, productionUrl: null } });
+  expect(cleared.data).toEqual(unconfigured);
+
+  const spec = await (await fetch(origin + '/api/docs-json')).json();
+  const path = '/api/v1/projects/{id}/backend';
+  expect(spec.paths[path].put.requestBody.content['application/json'].schema.required).toEqual(['previewUrl', 'productionUrl']);
+  expect(spec.paths[path].patch.requestBody.content['application/json'].schema.minProperties).toBe(1);
+  expect(spec.paths[path + '/check'].post.requestBody.content['application/json'].schema.required).toEqual(['environment']);
+  expect(spec.paths[path + '/check'].post.responses['200'].content['application/json'].schema.properties.provider.enum).toContain('cloudbase');
+});
+
 test.skipIf(!enabled)('Vercel Team IDs preserve case and become fixed when shared or bound', async () => {
   const login = await call('/auth/login', { method: 'POST', body: {
     email: 'integration-admin@deploy.test', password: 'integration-only-strong-password',
