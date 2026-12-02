@@ -15,6 +15,7 @@ import { roleNames } from "../lib/models";
 import { Accounts, Developer, Settings, Team } from "./admin";
 import { Button } from "./button";
 import { BatchDetail, Deployments, ReleaseDetail } from "./deployments";
+import { NewProject } from "./new-project";
 import { Dashboard, ProjectDetail, Projects } from "./projects";
 import { PlatformOperations } from "./platform-operations";
 import { ReleaseWizard } from "./release-wizard";
@@ -153,7 +154,8 @@ export function Workbench({ initialSiteSettings }: { initialSiteSettings: SiteSe
 
   const workspace = session?.workspaces.find(value => value.id === workspaceId) ?? session?.workspaces[0];
   const parts = pathname.split("/").filter(Boolean);
-  const title = parts[0] === "deployments" && parts[1] === "new" ? "新建发布" : navigation.flatMap(group => group.links).find(item => currentPage(pathname, item.href))?.label ?? "工作台";
+  const newProject = parts[0] === "projects" && parts[1] === "new" && parts.length === 2;
+  const title = newProject ? "新建项目" : parts[0] === "deployments" && parts[1] === "new" ? "新建发布" : navigation.flatMap(group => group.links).find(item => currentPage(pathname, item.href))?.label ?? "工作台";
 
   function pickTheme(value: Theme) { setTheme(value); localStorage.setItem("560deploy-theme", value); }
 
@@ -190,7 +192,9 @@ export function Workbench({ initialSiteSettings }: { initialSiteSettings: SiteSe
   let screen;
   switch (parts[0]) {
     case undefined: screen = <Dashboard workspace={workspace} />; break;
-    case "projects": screen = parts[1] ? <ProjectDetail key={pathname} workspace={workspace} id={parts[1]} /> : <Projects workspace={workspace} />; break;
+    case "projects":
+      screen = newProject ? <NewProject workspace={workspace} /> : parts[1] ? <ProjectDetail key={pathname} workspace={workspace} id={parts[1]} /> : <Projects workspace={workspace} />;
+      break;
     case "deployments":
       screen = parts[1] === "new" ? <ReleaseWizard key={pathname} workspace={workspace} projectId={parts[2]} versionId={parts[3]} /> :
         parts[1] === "batch" && parts[2] ? <BatchDetail workspace={workspace} id={parts[2]} /> :

@@ -94,7 +94,7 @@ export function Projects({ workspace }: { workspace: Workspace }) {
     return scope && search;
   });
   return <div className="page-column project-catalog">
-    <Header title="项目" actions={canWrite(workspace) && <NewRelease />} />
+    <Header title="项目" actions={canWrite(workspace) && <><Go href="/projects/new"><Plus size={17} />新建项目</Go><NewRelease /></>} />
     <div className="panel toolbar project-catalog-toolbar">
       <label className="search"><Search size={17} /><input type="search" aria-label="搜索项目" placeholder="搜索项目名称或标识" value={query} onChange={event => setQuery(event.target.value)} /></label>
       <select className="select-control" aria-label="项目状态" value={filter} onChange={event => setFilter(event.target.value)}><option value="active">当前项目</option><option value="archived">已归档</option><option value="all">全部项目</option></select>
@@ -114,7 +114,7 @@ export function Projects({ workspace }: { workspace: Workspace }) {
         </div>
         <div className="project-catalog-state">{project.archivedAt && <Status value="ARCHIVED" />}<ChevronRight size={17} aria-hidden="true" /></div>
       </Link>
-    </li>)}</ul> : loading ? <Loading /> : data && <section className="panel"><Empty title={query || filter !== "active" ? "没有匹配的项目" : "暂无项目"} description={query ? "调整搜索词或项目状态后重试。" : undefined} action={!query && filter === "active" && canWrite(workspace) && <NewRelease />} icon={Folder} /></section>}
+    </li>)}</ul> : loading ? <Loading /> : data && <section className="panel"><Empty title={query || filter !== "active" ? "没有匹配的项目" : "暂无项目"} description={query ? "调整搜索词或项目状态后重试。" : undefined} action={!query && filter === "active" && canWrite(workspace) && <Go href="/projects/new" kind="primary"><Plus size={17} />新建项目</Go>} icon={Folder} /></section>}
   </div>;
 }
 

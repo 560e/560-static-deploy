@@ -37,6 +37,10 @@ DNS_MANAGED_ZONES='[{"id":"cf-sites","workspaceId":"00000000-0000-4000-8000-0000
 
 ## GitHub 静态产物同步
 
+在「项目 → 新建项目」选择 VitePress 或 VuePress。预设按仓库根目录的 npm 或 pnpm 锁文件安装依赖，并构建 `docs/` 下的文档。VitePress 默认产物目录为 `docs/.vitepress/dist`，VuePress 为 `docs/.vuepress/dist`。将下载的工作流提交到源码分支的 `.github/workflows/560-docs.yml`。如使用其他源码目录、产物目录或构建命令，先修改生成的工作流。 [VitePress 部署文档](https://vitepress.dev/guide/deploy) · [VuePress 部署文档](https://v2.vuepress.vuejs.org/guide/deployment.html)
+
+工作流在构建成功后把静态文件提交到独立产物分支，默认命名为 `560-docs/<项目标识>`。启用自动同步时选择正式发布的托管账户并输入项目标识。平台读取产物分支的仓库根目录。首次同步需等待工作流成功和下一次轮询，也可以在项目的「GitHub」页签点「立即同步」。通过独立域名的根路径提供站点时，将文档站的 `base` 设为 `/`。
+
 在项目详情先添加托管目标，再打开「GitHub」填写仓库所有者、仓库、分支或标签和包含 `index.html` 的静态目录。GitHub Pages 项目可填写 `gh-pages` 分支。需要构建的仓库可用 GitHub Actions 产出静态文件并提交到发布分支，发布平台只读取配置的静态目录。
 
 公开仓库可以留空令牌。私有仓库通过表单配置限定到该仓库的 fine-grained token，仓库权限选择 `Contents: Read-only`。令牌保存在服务端的加密配置中。服务端需要能够访问 `api.github.com` 和 `codeload.github.com`。公开仓库较多时也可配置只读令牌，避免多个轮询任务共用出口 IP 的匿名额度。 [GitHub REST API 速率限制](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api)
