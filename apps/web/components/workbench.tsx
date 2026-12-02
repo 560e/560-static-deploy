@@ -1,0 +1,191 @@
+"use client";
+
+import { zodResolver } from "@hookform/resolvers/zod";
+import { useQueryClient } from "@tanstack/react-query";
+import Link from "next/link";
+import { usePathname, useRouter } from "next/navigation";
+import { Activity, ArrowRight, ArrowUpRight, BookOpen, Boxes, ChevronDown, CircleUserRound, Command, KeyRound, LayoutGrid, LogOut, Menu, Moon, PackageOpen, Server, Settings2, Sun, UsersRound, X } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import { useForm } from "react-hook-form";
+import { z } from "zod";
+import { api, ApiError, errorText } from "../lib/api";
+import type { Session } from "../lib/models";
+import { roleNames } from "../lib/models";
+import { Accounts, Developer, Settings, Team } from "./admin";
+import { Button } from "./button";
+import { BatchDetail, Deployments, ReleaseDetail } from "./deployments";
+import { Dashboard, ProjectDetail, Projects } from "./projects";
+import { ReleaseWizard } from "./release-wizard";
+import { Brand, Empty, Field, Loading, Problem } from "./ui";
+
+const navigation = [
+  { heading: "工作空间", links: [
+    { href: "/", label: "概览", icon: LayoutGrid },
+    { href: "/projects", label: "项目", icon: Boxes },
+    { href: "/deployments", label: "发布记录", icon: Activity },
+    { href: "/accounts", label: "托管账户", icon: Server }
+  ] },
+  { heading: "管理", links: [
+    { href: "/team", label: "成员", icon: UsersRound },
+    { href: "/developer", label: "开发者", icon: KeyRound },
+    { href: "/settings", label: "系统设置", icon: Settings2 }
+  ] }
+];
+
+const themes = ["system", "light", "dark"] as const;
+type Theme = typeof themes[number];
+
+const credentials = z.object({
+  email: z.string().trim().pipe(z.email({ error: "请输入有效的邮箱地址。" }).max(200)),
+  password: z.string().min(1, "请输入密码。").max(128, "密码最多 128 个字符。"),
+});
+
+function Login({ onSuccess }: { onSuccess(session: Session): void }) {
+  const { register, handleSubmit, setError, formState: { errors, isSubmitting } } = useForm<z.input<typeof credentials>, unknown, z.output<typeof credentials>>({
+    resolver: zodResolver(credentials),
+    defaultValues: { email: "", password: "" },
+  });
+  const submit = handleSubmit(async values => {
+    try { onSuccess(await api<Session>("/auth/login", undefined, { body: values })); }
+    catch (error) { setError("root.server", { message: errorText(error) }); }
+  });
+  return <main className="login">
+    <div className="login-main">
+      <Brand large />
+      <div className="login-form-wrap">
+        <h1>登录工作台</h1>
+        <p>管理你的静态站点、版本和托管目标。</p>
+        <form className="stack" noValidate onSubmit={submit}>
+          <Field label="邮箱"><input type="email" required aria-invalid={Boolean(errors.email)} autoComplete="username" placeholder="name@example.com" {...register("email")} /></Field>
+          <Field label="密码"><input type="password" required aria-invalid={Boolean(errors.password)} autoComplete="current-password" placeholder="输入密码" {...register("password")} /></Field>
+          <Problem message={errors.email?.message ?? errors.password?.message ?? errors.root?.server?.message} />
+          <Button variant="primary" type="submit" className="login-submit" disabled={isSubmitting}>{isSubmitting ? "登录中…" : "登录"}<ArrowRight size={17} /></Button>
+        </form>
+      </div>
+      <small className="login-footer">© {new Date().getFullYear()} 五六零人工智能</small>
+    </div>
+    <div className="login-art" aria-hidden="true">
+      <div className="art-label"><Command size={16} /> STATIC DEPLOY</div>
+      <div className="login-orbits"><i /><i /><i /><i /><span className="orbit-core"><PackageOpen strokeWidth={1.35} /></span><span className="orbit-point one" /><span className="orbit-point two" /><span className="orbit-point three" /></div>
+      <div className="art-copy"><strong>静态内容<br />一处管理，多处发布</strong><p>统一上传、交付和验证你的站点版本。</p></div>
+    </div>
+  </main>;
+}
+
+export function Workbench() {
+  const router = useRouter();
+  const queryClient = useQueryClient();
+  const pathname = usePathname();
+  const [session, setSession] = useState<Session | null | undefined>(undefined);
+  const [sessionError, setSessionError] = useState("");
+  const [workspaceId, setWorkspaceId] = useState("");
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [theme, setTheme] = useState<Theme>("system");
+  const [logoutError, setLogoutError] = useState("");
+  const [logoutBusy, setLogoutBusy] = useState(false);
+
+  const refreshSession = useCallback(async (signal?: AbortSignal) => {
+    setSessionError("");
+    try {
+      const result = await api<Session>("/auth/session", undefined, { signal });
+      if (!signal?.aborted) setSession(result);
+    } catch (error) {
+      if (signal?.aborted) return;
+      if (error instanceof ApiError && error.status === 401) setSession(null);
+      else setSessionError(errorText(error));
+    }
+  }, []);
+
+  useEffect(() => {
+    const storedTheme = localStorage.getItem("560deploy-theme") as Theme | null;
+    if (storedTheme && themes.includes(storedTheme)) setTheme(storedTheme);
+    setWorkspaceId(localStorage.getItem("560deploy-workspace") ?? "");
+    const controller = new AbortController();
+    void refreshSession(controller.signal);
+    return () => controller.abort();
+  }, [refreshSession]);
+
+  useEffect(() => {
+    const preferred = matchMedia("(prefers-color-scheme: dark)");
+    const apply = () => { document.documentElement.dataset.theme = theme === "dark" || (theme === "system" && preferred.matches) ? "dark" : "light"; };
+    apply();
+    preferred.addEventListener("change", apply);
+    return () => preferred.removeEventListener("change", apply);
+  }, [theme]);
+
+  const workspace = session?.workspaces.find(value => value.id === workspaceId) ?? session?.workspaces[0];
+  const parts = pathname.split("/").filter(Boolean);
+  const title = parts[0] === "deployments" && parts[1] === "new" ? "新建发布" : navigation.flatMap(group => group.links).find(item => item.href === "/" + (parts[0] ?? ""))?.label ?? "工作台";
+
+  function pickTheme(value: Theme) { setTheme(value); localStorage.setItem("560deploy-theme", value); }
+
+  async function logout() {
+    setLogoutBusy(true);
+    setLogoutError("");
+    try {
+      await api("/auth/logout", workspace?.id, { method: "POST" });
+      queryClient.clear();
+      setSession(null);
+      router.replace("/");
+    } catch (error) { setLogoutError(errorText(error)); }
+    finally { setLogoutBusy(false); }
+  }
+
+  if (session === undefined) return <main className="loading-screen"><Brand large />{sessionError ? <Problem message={sessionError} retry={() => void refreshSession()} /> : <Loading label="正在连接工作台" />}</main>;
+  if (session === null) return <Login onSuccess={setSession} />;
+  if (!workspace) return <main className="loading-screen"><Brand large /><Empty title="暂无可用工作空间" description="请联系管理员加入工作空间。" action={<button className="button secondary" onClick={() => void logout()} disabled={logoutBusy}>退出登录</button>} /><Problem message={logoutError} /></main>;
+
+  let screen;
+  switch (parts[0]) {
+    case undefined: screen = <Dashboard workspace={workspace} />; break;
+    case "projects": screen = parts[1] ? <ProjectDetail key={pathname} workspace={workspace} id={parts[1]} /> : <Projects workspace={workspace} />; break;
+    case "deployments":
+      screen = parts[1] === "new" ? <ReleaseWizard key={pathname} workspace={workspace} projectId={parts[2]} versionId={parts[3]} /> :
+        parts[1] === "batch" && parts[2] ? <BatchDetail workspace={workspace} id={parts[2]} /> :
+        parts[1] ? <ReleaseDetail key={pathname} workspace={workspace} id={parts[1]} /> : <Deployments workspace={workspace} />;
+      break;
+    case "accounts": screen = <Accounts workspace={workspace} />; break;
+    case "team": screen = <Team workspace={workspace} />; break;
+    case "developer": screen = <Developer workspace={workspace} />; break;
+    case "settings": screen = <Settings workspace={workspace} theme={theme} onTheme={pickTheme} />; break;
+    default: screen = <Empty title="页面不存在" action={<Link className="button secondary" href="/">返回概览</Link>} />;
+  }
+
+  return <div className="shell">
+    <button type="button" aria-label="关闭导航" className={"menu-scrim " + (menuOpen ? "visible" : "")} onClick={() => setMenuOpen(false)} />
+    <aside className={"sidebar " + (menuOpen ? "open" : "")}>
+      <Link href="/" className="brand-link" onClick={() => setMenuOpen(false)}><Brand /></Link>
+      <button className="icon-button mobile-dismiss" aria-label="关闭导航" onClick={() => setMenuOpen(false)}><X size={19} /></button>
+      <label className="workspace-picker"><span className="workspace-icon">{workspace.name.slice(0, 1).toUpperCase()}</span><span><small>当前工作空间</small><strong>{workspace.name}</strong></span><ChevronDown size={16} />
+        <select aria-label="切换工作空间" value={workspace.id} onChange={event => {
+          const value = event.target.value;
+          localStorage.setItem("560deploy-workspace", value);
+          setWorkspaceId(value);
+          setMenuOpen(false);
+          router.push("/");
+        }}>
+          {session.workspaces.map(value => <option key={value.id} value={value.id}>{value.name}</option>)}
+        </select>
+      </label>
+      <nav className="navigation" aria-label="主导航">{navigation.map(group => <div className="nav-group" key={group.heading}>
+        <span>{group.heading}</span>{group.links.map(item => {
+          const selected = item.href === "/" ? pathname === "/" : pathname === item.href || pathname.startsWith(item.href + "/");
+          return <Link key={item.href} href={item.href} aria-current={selected ? "page" : undefined} className={"nav-item" + (selected ? " selected" : "")} onClick={() => setMenuOpen(false)}><item.icon size={18} strokeWidth={1.8} />{item.label}</Link>;
+        })}
+      </div>)}</nav>
+      <div className="sidebar-foot"><Link href="/developer" className="nav-item" onClick={() => setMenuOpen(false)}><BookOpen size={18} strokeWidth={1.8} />接入指南<ArrowUpRight size={14} className="guide-arrow" /></Link><div className="identity">
+        <span className="avatar">{session.user.name?.slice(0, 1) || session.user.email.slice(0, 1).toUpperCase()}</span>
+        <span><strong>{session.user.name || session.user.email}</strong><small>{roleNames[workspace.role] ?? workspace.role}</small></span>
+        <button className="icon-button" aria-label="退出登录" title="退出登录" disabled={logoutBusy} onClick={() => void logout()}><LogOut size={17} /></button>
+      </div></div>
+    </aside>
+    <div className="body-area">
+      <header className="topbar"><div className="breadcrumbs"><button className="icon-button mobile-menu" aria-label="打开导航" aria-expanded={menuOpen} onClick={() => setMenuOpen(true)}><Menu size={21} /></button><span className="crumb-root"><LayoutGrid size={16} />工作台</span><span className="divider-crumb">/</span><span>{title}</span></div><div className="top-actions">
+        <button className="icon-button" title="切换显示主题" aria-label="切换显示主题" onClick={() => pickTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark")}>{theme === "dark" ? <Sun size={18} /> : <Moon size={18} />}</button>
+        <span className="top-divider" />
+        <Link href="/settings" className="icon-button" aria-label="工作空间设置" title="工作空间设置"><CircleUserRound size={20} /></Link>
+      </div></header>
+      <main className="content" id="main-content" key={workspace.id}>{logoutError && <Problem message={logoutError} />}{screen}</main>
+    </div>
+  </div>;
+}
