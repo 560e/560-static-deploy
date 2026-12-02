@@ -14,7 +14,7 @@ const actorSelect = { id: true, email: true, name: true, globalAdmin: true, acti
 const tokenPattern = /^[A-Za-z0-9_-]{32,90}$/;
 
 export type Actor = { id: string; email: string; name: string; active: boolean; globalAdmin: boolean };
-type Session = { user: Actor; sessionId?: string; tokenWorkspace?: string; tokenScopes?: string[] };
+type Session = { user: Actor; sessionId?: string; apiTokenId?: string; tokenWorkspace?: string; tokenScopes?: string[] };
 export type Identity = Session & { workspaceId: string; role: Role };
 type AuditDatabase = Pick<PrismaClient, 'auditLog'>;
 
@@ -87,7 +87,7 @@ export class ApiContext {
         where: { digest: tokenHash(value), revokedAt: null, expiresAt: { gt: new Date() }, user: { active: true } },
         include: { user: { select: actorSelect } },
       }) : null;
-      if (token) return { user: token.user, tokenWorkspace: token.workspaceId, tokenScopes: token.scopes };
+      if (token) return { user: token.user, apiTokenId: token.id, tokenWorkspace: token.workspaceId, tokenScopes: token.scopes };
     } else {
       this.csrf(request);
       const value = cookie(request);
@@ -131,9 +131,9 @@ export class ApiContext {
     return { success: true };
   }
 
-  audit(actor: Identity, request: Request, action: string, resourceId?: string, db: AuditDatabase = this.db) {
+  audit(actor: Identity, request: Request | undefined, action: string, resourceId?: string, db: AuditDatabase = this.db) {
     return db.auditLog.create({
-      data: { workspaceId: actor.workspaceId, userId: actor.user.id, action, resourceId, requestId: request.res?.getHeader('x-request-id')?.toString() },
+      data: { workspaceId: actor.workspaceId, userId: actor.user.id, action, resourceId, requestId: request?.res?.getHeader('x-request-id')?.toString() },
     });
   }
 

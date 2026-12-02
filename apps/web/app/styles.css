@@ -91,6 +91,8 @@ svg { flex-shrink: 0; }
 .brand { display: flex; align-items: center; gap: 11px; min-width: 0; max-width: 100%; }
 .brand-mark { display: grid; flex: none; place-items: center; width: 39px; height: 39px; border-radius: 11px; background: linear-gradient(145deg,#3f79ff,#1d49d6); color: #fff; box-shadow: 0 4px 11px #2758e540; }
 .brand-mark svg { width: 24px; height: 24px; }
+.brand-mark.custom-logo { background: transparent; box-shadow: none; }
+.brand-logo { display: block; width: 100%; height: 100%; object-fit: contain; border-radius: inherit; }
 .brand strong, .brand small, .workspace-picker strong, .workspace-picker small, .identity strong, .identity small { display: block; }
 .brand > span:last-child { min-width: 0; }
 .brand strong, .brand small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -160,6 +162,12 @@ svg { flex-shrink: 0; }
 .field > span:first-child { font-weight: 650; }
 .field small { color: var(--muted); }
 .form-columns { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.site-assets { padding-top: 14px; border-top: 1px solid var(--line); }
+.site-asset { margin: 0; padding: 12px; border: 1px solid var(--line-strong); border-radius: 9px; }
+.site-asset legend { padding-inline: 5px; font-weight: 700; }
+.site-asset input[type="file"] { min-width: 0; max-width: 100%; color: var(--muted); }
+.site-asset-preview { width: 104px; height: 72px; border: 1px solid var(--line); border-radius: 8px; background: var(--raised); display: grid; place-content: center; justify-items: center; gap: 3px; color: var(--muted); font-size: 11px; overflow: hidden; }
+.site-asset-preview img { display: block; width: 100px; height: 68px; object-fit: contain; }
 .inline-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .inline-form, .copy-row { display: flex; gap: 9px; align-items: center; }
 .notice { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-radius: 8px; background: var(--primary-tint); color: var(--primary-text); overflow-wrap: anywhere; }
@@ -218,6 +226,23 @@ svg { flex-shrink: 0; }
 .stat-name { color: var(--muted); font-weight: 650; font-size: 12px; }
 .stat-card strong { font-size: 27px; line-height: 1.25; letter-spacing: -.025em; font-variant-numeric: tabular-nums; }
 .stat-card small { color: var(--soft); font-size: 11px; margin-top: 3px; }
+.provider-usage > .section-head, .provider-usage > .notice { margin-bottom: 12px; }
+.provider-usage .text-link { flex: none; }
+.provider-usage-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 255px), 1fr)); gap: 10px; }
+.provider-usage-card { display: flex; flex-direction: column; gap: 10px; min-width: 0; padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--raised); }
+.provider-usage-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.provider-usage-card-head h3 { font-size: 14px; margin-bottom: 3px; overflow-wrap: anywhere; }
+.provider-usage-card-head .provider-label { color: var(--muted); font-size: 12px; white-space: normal; }
+.provider-usage-card-head .provider-mark { width: 21px; height: 21px; border-radius: 5px; }
+.provider-usage-card-head .provider-mark svg { width: 13px; height: 13px; }
+.provider-usage-metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }
+.provider-usage-metrics > div { padding: 6px 8px; background: var(--surface); border-radius: 7px; }
+.provider-usage-metrics dt, .provider-usage-metrics dd small, .provider-usage-card-foot small { color: var(--muted); font-size: 11px; }
+.provider-usage-metrics dd { display: flex; align-items: baseline; flex-wrap: wrap; column-gap: 6px; font-size: 16px; font-weight: 700; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.provider-usage-metrics dd small { font-weight: 500; }
+.provider-usage-card-foot { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px; margin-top: auto; min-height: 32px; }
+.provider-usage-card-foot small span { color: var(--text); }
+.provider-usage-refresh-error { color: var(--danger); font-size: 12px; overflow-wrap: anywhere; }
 .dashboard-columns { display: grid; grid-template-columns: minmax(0,1.65fr) minmax(0,1fr); gap: 13px; }
 .chart { height: 146px; margin-top: 19px; min-width: 0; }
 .chart-legend { display: flex; align-items: center; gap: 6px; color: var(--muted); white-space: nowrap; font-size: 11px; margin-top: 5px; }

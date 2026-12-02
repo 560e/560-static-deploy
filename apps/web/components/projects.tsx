@@ -8,6 +8,8 @@ import { type FormEvent, useCallback, useState } from "react";
 import { api, downloadVersion, errorText, items, useResource } from "../lib/api";
 import { canAdmin, canWrite, formatBytes, formatDate, type Deployment, type Domain, type Project, type Stats, type Target, type Version, type Workspace } from "../lib/models";
 import { DeploymentTable } from "./deployments";
+import { GitHubSource } from "./github-source";
+import { ProviderUsage } from "./provider-usage";
 import { Empty, External, Field, Go, Header, Loading, NewRelease, Problem, ProviderLabel, SectionHead, Status, TextLink } from "./ui";
 
 const ReleaseTrend = dynamic(() => import("./release-trend"), { ssr: false, loading: () => <div className="chart"><Loading /></div> });
@@ -46,6 +48,7 @@ export function Dashboard({ workspace }: { workspace: Workspace }) {
       <div className="stat-top"><span className={"stat-icon " + color}><Icon size={19} strokeWidth={1.8} /></span><ArrowUpRight size={15} /></div>
       <span className="stat-name">{name}</span><strong>{value?.toLocaleString("zh-CN") ?? "—"}</strong><small>{description}</small>
     </Link>)}</div>
+    <ProviderUsage key={workspace.id} workspace={workspace} />
     <div className="dashboard-columns">
       <section className="panel dash-panel"><SectionHead title="发布趋势" description="近 7 天的发布任务" action={<span className="chart-legend"><i />已验证<i />其他发布</span>} />
         {recent ? <ReleaseTrend data={recent} /> : result.loading ? <Loading /> : <Empty title="发布趋势暂不可用" icon={Activity} />}
@@ -249,7 +252,7 @@ export function ProjectDetail({ workspace, id }: { workspace: Workspace; id: str
   const [historyTarget, setHistoryTarget] = useState("");
   const [reported, setReported] = useState(false);
   const activeHistory = data?.targets.find(target => target.id === historyTarget);
-  const tabs = [{ id: "overview", label: "概览" }, { id: "versions", label: "版本" }, { id: "deployments", label: "发布记录" }, { id: "domains", label: "域名" }, { id: "settings", label: "设置" }, { id: "report", label: "举报" }];
+  const tabs = [{ id: "overview", label: "概览" }, { id: "versions", label: "版本" }, { id: "deployments", label: "发布记录" }, { id: "github", label: "GitHub" }, { id: "domains", label: "域名" }, { id: "settings", label: "设置" }, { id: "report", label: "举报" }];
   if (!data) return <><Go href="/projects" kind="ghost"><ArrowLeft size={16} />返回项目</Go><Problem message={error} retry={reload} />{loading && <Loading />}</>;
   const { project, targets, versions, deployments } = data;
   const release = "/deployments/new/" + project.id;
@@ -271,7 +274,11 @@ export function ProjectDetail({ workspace, id }: { workspace: Workspace; id: str
       <section className="panel form-panel"><SectionHead title="项目信息" /><dl className="info-grid"><div><dt>项目标识</dt><dd><code>{project.slug}</code></dd></div><div><dt>路由模式</dt><dd>{project.routing === "SPA" ? "单页应用（SPA）" : "静态文件"}</dd></div><div><dt>已保存版本</dt><dd>{versions.length}</dd></div><div><dt>创建时间</dt><dd>{formatDate(project.createdAt)}</dd></div></dl></section>
     </div>}
     {tab === "versions" && <section className="panel form-panel"><SectionHead title="产物版本" description="下载版本原件，或选择一个已有版本重新发布。" />
-      {versions.length ? <div className="detail-list">{versions.map(version => <div className="version-row" key={version.id}><span className="item-icon"><Layers3 size={19} /></span><span><strong>v{version.number}{version.message ? " · " + version.message : ""}</strong><small>{[version.filename ?? version.artifact?.filename ?? version.artifact?.originalName, formatBytes(version.size ?? version.artifact?.size ?? version.artifact?.totalBytes), formatDate(version.createdAt)].filter(Boolean).join(" · ")}</small></span><div className="inline-actions"><button className="button secondary compact" onClick={() => void download(version)} disabled={Boolean(busy)}><Download size={15} />下载</button>{writable && <Go href={release + "/" + version.id} kind="ghost">发布<ArrowRight size={14} /></Go>}</div></div>)}</div> :
+      {versions.length ? <div className="detail-list">{versions.map(version => <div className="version-row" key={version.id}>
+        <span className="item-icon"><Layers3 size={19} /></span>
+        <span><strong>v{version.number}{version.message ? " · " + version.message : ""}</strong><small>{[(version.githubSourceKey || version.canDownload === false) && "GitHub 来源", version.filename ?? version.artifact?.filename ?? version.artifact?.originalName, formatBytes(version.size ?? version.artifact?.size ?? version.artifact?.totalBytes), formatDate(version.createdAt)].filter(Boolean).join(" · ")}</small></span>
+        <div className="inline-actions">{version.canDownload !== false && !version.githubSourceKey && <button className="button secondary compact" onClick={() => void download(version)} disabled={Boolean(busy)}><Download size={15} />下载</button>}{writable && <Go href={release + "/" + version.id} kind="ghost">发布<ArrowRight size={14} /></Go>}</div>
+      </div>)}</div> :
         <Empty title="暂无版本" icon={HardDrive} action={writable && <NewRelease href={release} />} />}
     </section>}
     {tab === "deployments" && <>
@@ -279,6 +286,7 @@ export function ProjectDetail({ workspace, id }: { workspace: Workspace; id: str
       {targets.some(target => target.remoteProjectId) && <div className="toolbar"><label className="field"><span>托管平台历史</span><select className="select-control" value={historyTarget} onChange={event => setHistoryTarget(event.target.value)}><option value="">选择托管目标</option>{targets.filter(target => target.remoteProjectId).map(target => <option key={target.id} value={target.id}>{target.name ?? target.remoteProjectId}</option>)}</select></label></div>}
       {activeHistory && <TargetHistory workspace={workspace} target={activeHistory} />}
     </>}
+    {tab === "github" && <GitHubSource workspace={workspace} project={project} targets={targets} versions={versions} reloadProject={reload} />}
     {tab === "domains" && <div className="stack">{targets.length ? targets.map(target => <TargetDomains key={target.id} workspace={workspace} target={target} />) : <section className="panel"><Empty title="暂无可关联的托管目标" description="完成首次发布后可在这里管理自定义域名。" icon={Globe2} /></section>}</div>}
     {tab === "settings" && <ProjectSettings workspace={workspace} project={project} reload={reload} />}
     {tab === "report" && <section className="panel form-panel"><SectionHead title="举报项目" />

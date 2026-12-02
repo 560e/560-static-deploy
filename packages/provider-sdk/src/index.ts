@@ -48,6 +48,11 @@ export interface RemoteProject {
   url?: string;
 }
 
+export interface ProjectLimit {
+  limit: number | null;
+  source: "PROVIDER_API" | "PLAN_REFERENCE";
+}
+
 export interface RemoteDomain {
   id: string;
   hostname: string;
@@ -68,6 +73,7 @@ export interface HostingProvider {
   };
   test(credentials: Credentials): Promise<unknown>;
   listProjects(credentials: Credentials): Promise<RemoteProject[]>;
+  projectLimit?(credentials: Credentials): Promise<ProjectLimit | undefined>;
   deploy(input: DeployInput): Promise<RemoteRelease>;
   reconcile(input: RollbackInput): Promise<RemoteRelease | null>;
   rollback?(input: RollbackInput): Promise<RemoteRelease>;

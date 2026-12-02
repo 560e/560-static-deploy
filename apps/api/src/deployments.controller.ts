@@ -25,6 +25,79 @@ export async function targetIn(ctx: ApiContext, actor: Identity, id: string) {
   return target;
 }
 
+export async function enqueueDeployment(ctx: ApiContext, request: Request | undefined, actor: Identity, projectId: string, input: {
+  versionId: string; targetIds: string[]; mode: 'PRODUCTION' | 'PREVIEW';
+}, key?: string, rollback?: { remoteDeploymentId?: string; remoteVersionId?: string }, guard?: (tx: Prisma.TransactionClient) => Promise<void>) {
+  await ctx.throttle('deploy:' + actor.workspaceId, 60, 3600);
+  const idempotencyKey = parse(z.string().min(1).max(128).regex(/^[A-Za-z0-9_.:-]+$/), key ?? randomUUID());
+  const { versionId, mode } = input;
+  const targetIds = [...new Set(input.targetIds)].sort();
+  const fingerprint = publicationFingerprint(versionId, targetIds, rollback ? 'ROLLBACK' : mode);
+  return ctx.db.$transaction(async tx => {
+    const projectRows = await tx.$queryRaw<{ id: string; archivedAt: Date | null }[]>(Prisma.sql`SELECT id, "archivedAt" FROM projects WHERE id = CAST(${projectId} AS uuid) AND "deletedAt" IS NULL FOR UPDATE`);
+    const project = projectRows[0];
+    if (!project) throw missing();
+    await guard?.(tx);
+    const existing = await tx.deploymentBatch.findUnique({
+      where: { workspaceId_projectId_idempotencyKey: { workspaceId: actor.workspaceId, projectId, idempotencyKey } },
+      include: { deployments: { select: publicDeployment } },
+    });
+    if (existing) {
+      if (existing.fingerprint !== fingerprint) throw new ApiError(409, 'IDEMPOTENCY_CONFLICT', '同一幂等键已用于其他发布请求');
+      return { ...existing, status: batchStatus(existing.deployments) };
+    }
+    if (project.archivedAt) throw new ApiError(409, 'PROJECT_ARCHIVED', '归档项目需恢复后发布');
+    await tx.$queryRaw(Prisma.sql`SELECT id FROM project_versions WHERE id = CAST(${versionId} AS uuid) FOR UPDATE`);
+    const version = await tx.projectVersion.findFirst({ where: { id: versionId, projectId, workspaceId: actor.workspaceId, deletedAt: null }, include: { artifact: true } });
+    if (!version) throw missing();
+    const targets = await tx.deploymentTarget.findMany({
+      where: { id: { in: targetIds }, workspaceId: actor.workspaceId, projectId, remoteState: 'ACTIVE', account: { enabled: true, deletedAt: null } },
+    });
+    if (targets.length !== targetIds.length) throw missing();
+    const quota = await tx.providerQuotaSnapshot.findMany({
+      where: { accountId: { in: targets.map(target => target.accountId) }, source: 'ADMIN_CONFIG' },
+      orderBy: { observedAt: 'desc' }, distinct: ['accountId', 'metric'],
+    });
+    const manifest = version.artifact.manifest as { files?: { size: number }[] };
+    if (quota.some(entry => entry.limit != null && (
+      (entry.metric === 'max-files' && version.artifact.fileCount > entry.limit) ||
+      (entry.metric === 'artifact-bytes' && version.artifact.totalBytes > entry.limit) ||
+      (entry.metric === 'max-file-bytes' && manifest.files?.some(file => file.size > entry.limit!))
+    ))) throw new ApiError(409, 'QUOTA_EXCEEDED', '静态产物超出托管账户的配置限制');
+    const needsProject = targets.filter(target => !target.remoteProjectId);
+    if (needsProject.length) {
+      const usage = await tx.providerQuotaSnapshot.findMany({
+        where: { accountId: { in: needsProject.map(target => target.accountId) }, metric: 'project-usage', source: 'PROVIDER_API' },
+        orderBy: { observedAt: 'desc' }, distinct: ['accountId'],
+      });
+      const exceedsProjects = usage.some(item => {
+        const ceiling = quota.find(entry => entry.accountId === item.accountId && entry.metric === 'project-usage')?.limit;
+        return item.used != null && ceiling != null &&
+          item.used + needsProject.filter(target => target.accountId === item.accountId).length > ceiling;
+      });
+      if (exceedsProjects) throw new ApiError(409, 'QUOTA_EXCEEDED', '新建托管目标会超出账户项目上限');
+    }
+    const blocked = await tx.deployment.count({ where: { targetId: { in: targetIds }, OR: [{ finishedAt: null }, { status: 'UNKNOWN' }] } });
+    if (blocked) throw new ApiError(409, 'TARGET_BUSY', '目标仍有未完成或待对账的部署');
+    const batch = await tx.deploymentBatch.create({
+      data: { workspaceId: actor.workspaceId, projectId, versionId, userId: actor.user.id, idempotencyKey, fingerprint, mode },
+    });
+    const deployments = [];
+    for (const target of targets) {
+      const deployment = await tx.deployment.create({
+        data: { workspaceId: actor.workspaceId, projectId, batchId: batch.id, targetId: target.id, versionId, mode, provider: target.provider,
+          rollbackRemoteDeploymentId: rollback?.remoteDeploymentId, rollbackRemoteVersionId: rollback?.remoteVersionId },
+        select: publicDeployment,
+      });
+      await tx.deploymentOutbox.create({ data: { deploymentId: deployment.id, generation: 1 } });
+      await tx.deploymentLog.create({ data: { deploymentId: deployment.id, stage: 'QUEUED', level: 'INFO', message: '发布任务已入库' } });
+      deployments.push(deployment);
+    }
+    await ctx.audit(actor, request, 'deploy.batch-create', batch.id, tx);
+    return { ...batch, deployments, status: 'PENDING' };
+  });
+}
+
 @Controller()
 export class DeploymentsController {
   constructor(@Inject(APP) private readonly ctx: ApiContext) {}
@@ -134,79 +207,7 @@ export class DeploymentsController {
     const actor = await this.ctx.identity(request, 'deployments:write');
     await projectIn(this.ctx, actor, projectId);
     const input = parse(z.object({ versionId: uuid, targetIds: z.array(uuid).min(1).max(20), mode: modes.default('PRODUCTION') }), body);
-    return this.enqueue(request, actor, projectId, input, request.get('idempotency-key'));
-  }
-
-  private async enqueue(request: Request, actor: Identity, projectId: string, input: {
-    versionId: string; targetIds: string[]; mode: 'PRODUCTION' | 'PREVIEW';
-  }, key?: string, rollback?: { remoteDeploymentId?: string; remoteVersionId?: string }) {
-    await this.ctx.throttle('deploy:' + actor.workspaceId, 60, 3600);
-    const idempotencyKey = parse(z.string().min(1).max(128).regex(/^[A-Za-z0-9_.:-]+$/), key ?? randomUUID());
-    const { versionId, mode } = input;
-    const targetIds = [...new Set(input.targetIds)].sort();
-    const fingerprint = publicationFingerprint(versionId, targetIds, rollback ? 'ROLLBACK' : mode);
-    return this.ctx.db.$transaction(async tx => {
-      const projectRows = await tx.$queryRaw<{ id: string; archivedAt: Date | null }[]>(Prisma.sql`SELECT id, "archivedAt" FROM projects WHERE id = CAST(${projectId} AS uuid) AND "deletedAt" IS NULL FOR UPDATE`);
-      const project = projectRows[0];
-      if (!project) throw missing();
-      const existing = await tx.deploymentBatch.findUnique({
-        where: { workspaceId_projectId_idempotencyKey: { workspaceId: actor.workspaceId, projectId, idempotencyKey } },
-        include: { deployments: { select: publicDeployment } },
-      });
-      if (existing) {
-        if (existing.fingerprint !== fingerprint) throw new ApiError(409, 'IDEMPOTENCY_CONFLICT', '同一幂等键已用于其他发布请求');
-        return { ...existing, status: batchStatus(existing.deployments) };
-      }
-      if (project.archivedAt) throw new ApiError(409, 'PROJECT_ARCHIVED', '归档项目需恢复后发布');
-      await tx.$queryRaw(Prisma.sql`SELECT id FROM project_versions WHERE id = CAST(${versionId} AS uuid) FOR UPDATE`);
-      const version = await tx.projectVersion.findFirst({ where: { id: versionId, projectId, workspaceId: actor.workspaceId, deletedAt: null }, include: { artifact: true } });
-      if (!version) throw missing();
-      const targets = await tx.deploymentTarget.findMany({
-        where: { id: { in: targetIds }, workspaceId: actor.workspaceId, projectId, remoteState: 'ACTIVE', account: { enabled: true, deletedAt: null } },
-      });
-      if (targets.length !== targetIds.length) throw missing();
-      const quota = await tx.providerQuotaSnapshot.findMany({
-        where: { accountId: { in: targets.map(target => target.accountId) }, source: 'ADMIN_CONFIG' },
-        orderBy: { observedAt: 'desc' }, distinct: ['accountId', 'metric'],
-      });
-      const manifest = version.artifact.manifest as { files?: { size: number }[] };
-      if (quota.some(entry => entry.limit != null && (
-        (entry.metric === 'max-files' && version.artifact.fileCount > entry.limit) ||
-        (entry.metric === 'artifact-bytes' && version.artifact.totalBytes > entry.limit) ||
-        (entry.metric === 'max-file-bytes' && manifest.files?.some(file => file.size > entry.limit!))
-      ))) throw new ApiError(409, 'QUOTA_EXCEEDED', '静态产物超出托管账户的配置限制');
-      const needsProject = targets.filter(target => !target.remoteProjectId);
-      if (needsProject.length) {
-        const usage = await tx.providerQuotaSnapshot.findMany({
-          where: { accountId: { in: needsProject.map(target => target.accountId) }, metric: 'project-usage', source: 'PROVIDER_API' },
-          orderBy: { observedAt: 'desc' }, distinct: ['accountId'],
-        });
-        const exceedsProjects = usage.some(item => {
-          const ceiling = quota.find(entry => entry.accountId === item.accountId && entry.metric === 'project-usage')?.limit;
-          return item.used != null && ceiling != null &&
-            item.used + needsProject.filter(target => target.accountId === item.accountId).length > ceiling;
-        });
-        if (exceedsProjects) throw new ApiError(409, 'QUOTA_EXCEEDED', '新建托管目标会超出账户项目上限');
-      }
-      const blocked = await tx.deployment.count({ where: { targetId: { in: targetIds }, OR: [{ finishedAt: null }, { status: 'UNKNOWN' }] } });
-      if (blocked) throw new ApiError(409, 'TARGET_BUSY', '目标仍有未完成或待对账的部署');
-      const batch = await tx.deploymentBatch.create({
-        data: { workspaceId: actor.workspaceId, projectId, versionId, userId: actor.user.id, idempotencyKey, fingerprint, mode },
-      });
-      const deployments = [];
-      for (const target of targets) {
-        const deployment = await tx.deployment.create({
-          data: { workspaceId: actor.workspaceId, projectId, batchId: batch.id, targetId: target.id, versionId, mode, provider: target.provider,
-            rollbackRemoteDeploymentId: rollback?.remoteDeploymentId, rollbackRemoteVersionId: rollback?.remoteVersionId },
-          select: publicDeployment,
-        });
-        await tx.deploymentOutbox.create({ data: { deploymentId: deployment.id, generation: 1 } });
-        await tx.deploymentLog.create({ data: { deploymentId: deployment.id, stage: 'QUEUED', level: 'INFO', message: '发布任务已入库' } });
-        deployments.push(deployment);
-      }
-      await this.ctx.audit(actor, request, 'deploy.batch-create', batch.id, tx);
-      return { ...batch, deployments, status: 'PENDING' };
-    });
+    return enqueueDeployment(this.ctx, request, actor, projectId, input, request.get('idempotency-key'));
   }
 
   @Get('deployments')
@@ -355,7 +356,7 @@ export class DeploymentsController {
     const current = await this.ctx.db.deployment.findFirst({ where: { id: parse(uuid, id), workspaceId: actor.workspaceId } });
     if (!current) throw missing();
     if (current.status !== 'FAILED' || !current.finishedAt) throw new ApiError(409, 'DEPLOYMENT_NOT_READY', '仅可重试已经确认失败的任务');
-    const batch = await this.enqueue(request, actor, current.projectId, {
+    const batch = await enqueueDeployment(this.ctx, request, actor, current.projectId, {
       versionId: current.versionId, targetIds: [current.targetId], mode: current.mode,
     }, request.get('idempotency-key') ?? 'retry-' + current.id);
     return batch.deployments[0];
@@ -381,7 +382,7 @@ export class DeploymentsController {
     });
     const destination = previous?.versionId ?? versionId;
     if (!destination) throw new ApiError(409, 'NO_ROLLBACK_VERSION', '没有可回滚的历史版本');
-    return this.enqueue(request, actor, current.projectId, { versionId: destination, targetIds: [current.targetId], mode: 'PRODUCTION' },
+    return enqueueDeployment(this.ctx, request, actor, current.projectId, { versionId: destination, targetIds: [current.targetId], mode: 'PRODUCTION' },
       request.get('idempotency-key'), { remoteDeploymentId: previous?.remoteDeploymentId ?? undefined, remoteVersionId: previous?.remoteVersionId ?? undefined });
   }
 }

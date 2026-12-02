@@ -16,12 +16,12 @@ export type Account = {
 };
 export type Target = {
   id: string; accountId?: string; name?: string; provider?: ProviderId; url?: string | null;
-  currentVersionId?: string | null; remoteProjectId?: string | null; status?: string;
+  currentVersionId?: string | null; remoteProjectId?: string | null; remoteState?: string; status?: string;
 };
 export type Version = {
   id: string; number: number; message?: string | null; artifactId?: string; filename?: string;
   artifact?: { filename?: string; originalName?: string; size?: number; totalBytes?: number };
-  size?: number; routing?: Routing; routingMode?: Routing; createdAt?: string;
+  size?: number; routing?: Routing; routingMode?: Routing; createdAt?: string; githubSourceKey?: string | null; canDownload?: boolean;
 };
 export type Deployment = {
   id: string; status: string; provider: ProviderId; projectId?: string; project?: { id: string; name: string };

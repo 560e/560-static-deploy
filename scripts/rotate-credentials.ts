@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { loadEnvFile } from 'node:process';
 import { createDatabase, Prisma } from '../packages/database/src/index.ts';
-import { credentialContext, loadCipher, type Sealed } from '../packages/security/src/index.ts';
+import { credentialContext, githubSourceCredentialContext, loadCipher, type Sealed } from '../packages/security/src/index.ts';
 
 if (existsSync('.env')) loadEnvFile('.env');
 const db = createDatabase();
@@ -40,6 +40,26 @@ try {
       count += result.count;
     }
     cursor = endpoints.at(-1)?.id;
+  }
+  cursor = undefined;
+  for (;;) {
+    const sources: Prisma.GithubSourceGetPayload<object>[] = await db.githubSource.findMany({
+      where: { token: { not: Prisma.DbNull } },
+      orderBy: { id: 'asc' }, ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}), take: 50,
+    });
+    if (!sources.length) break;
+    for (const source of sources) {
+      if (source.token === null) continue;
+      const previous = source.token as unknown as Sealed;
+      if (previous.keyVersion === version) continue;
+      const scope = githubSourceCredentialContext(source);
+      const result = await db.githubSource.updateMany({
+        where: { id: source.id, token: { equals: source.token as Prisma.InputJsonValue } },
+        data: { token: cipher.seal(cipher.open(previous, scope), scope) },
+      });
+      count += result.count;
+    }
+    cursor = sources.at(-1)?.id;
   }
   console.log('Rotated encrypted records: ' + count);
 } catch {

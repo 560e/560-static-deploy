@@ -37,6 +37,7 @@ const navigation = [
 const themes = ["system", "light", "dark"] as const;
 type Theme = typeof themes[number];
 const siteSettingsKey = ["site-settings"] as const;
+const emptyFavicon = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNgYAAAAAMAASsJTYQAAAAASUVORK5CYII=";
 
 const credentials = z.object({
   email: z.string().trim().pipe(z.email({ error: "请输入有效的邮箱地址。" }).max(200)),
@@ -137,12 +138,15 @@ export function Workbench({ initialSiteSettings }: { initialSiteSettings: SiteSe
     finally { setLogoutBusy(false); }
   }
 
-  const documentTitle = <title>{settings.title}</title>;
-  if (session === undefined) return <>{documentTitle}<main className="loading-screen"><Brand large settings={settings} />{sessionError ? <Problem message={sessionError} retry={() => void refreshSession()} /> : <Loading label="正在连接工作台" />}</main></>;
-  if (session === null) return <>{documentTitle}<Login settings={settings} onSuccess={setSession} /></>;
+  const documentMetadata = <><title>{settings.title}</title><link rel="icon" href={settings.iconUrl || emptyFavicon} /></>;
+  if (session === undefined) return <>{documentMetadata}<main className="loading-screen"><Brand large settings={settings} />{sessionError ? <Problem message={sessionError} retry={() => void refreshSession()} /> : <Loading label="正在连接工作台" />}</main></>;
+  if (session === null) return <>{documentMetadata}<Login settings={settings} onSuccess={setSession} /></>;
   const siteSettingsPanel = session.user.globalAdmin && <SiteSettingsPanel settings={siteSettings.data} error={siteSettings.error} reload={siteSettings.reload}
-    onSaved={value => queryClient.setQueryData(siteSettingsKey, value)} />;
-  if (!workspace) return <>{documentTitle}<main className="loading-screen">
+    onSaved={async updated => {
+      await queryClient.cancelQueries({ queryKey: siteSettingsKey });
+      queryClient.setQueryData<SiteSettings>(siteSettingsKey, (current = initialSiteSettings) => ({ ...current, ...updated }));
+    }} />;
+  if (!workspace) return <>{documentMetadata}<main className="loading-screen">
     <Brand large settings={settings} />
     <Empty title="暂无可用工作空间" description="请联系管理员加入工作空间。" action={<button className="button secondary" onClick={() => void logout()} disabled={logoutBusy}>退出登录</button>} />
     <Problem message={logoutError} />
@@ -166,7 +170,7 @@ export function Workbench({ initialSiteSettings }: { initialSiteSettings: SiteSe
     default: screen = <Empty title="页面不存在" action={<Link className="button secondary" href="/">返回概览</Link>} />;
   }
 
-  return <>{documentTitle}<div className="shell">
+  return <>{documentMetadata}<div className="shell">
     <button type="button" aria-label="关闭导航" className={"menu-scrim " + (menuOpen ? "visible" : "")} onClick={() => setMenuOpen(false)} />
     <aside className={"sidebar " + (menuOpen ? "open" : "")}>
       <Link href="/" className="brand-link" onClick={() => setMenuOpen(false)}><Brand settings={settings} /></Link>

@@ -1,12 +1,19 @@
 "use client";
 
-import { Globe2 } from "lucide-react";
-import { useState } from "react";
+import { Globe2, ImageIcon } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
-import { copyrightOwner, siteSettingsLimits, siteSettingsPath, type SiteSettings } from "../../../packages/site-settings";
+import { copyrightOwner, siteAssetMaxBytes, siteSettingsLimits, siteSettingsPath, type SiteSettings } from "../../../packages/site-settings";
 import { api, errorText } from "../lib/api";
 import { Button } from "./button";
 import { Field, Loading, Problem, SectionHead } from "./ui";
+
+type ApplySettings = (updated: Partial<SiteSettings>) => Promise<void>;
+type SiteTextSettings = Pick<SiteSettings, "title" | "subtitle" | "copyrightText">;
+
+function textSettings({ title, subtitle, copyrightText }: SiteSettings): SiteTextSettings {
+  return { title, subtitle, copyrightText };
+}
 
 export function SiteCopyright({ text, className }: { text: string; className: string }) {
   return <footer className={className} role="contentinfo">
@@ -15,24 +22,31 @@ export function SiteCopyright({ text, className }: { text: string; className: st
 }
 
 export function SiteSettingsPanel({ settings, error, reload, onSaved }: {
-  settings?: SiteSettings; error?: string; reload(): void; onSaved(settings: SiteSettings): void;
+  settings?: SiteSettings; error?: string; reload(): void; onSaved: ApplySettings;
 }) {
   return <section className="panel form-panel" aria-label="站点设置">
     <SectionHead title="站点设置" description="登录页和管理台共用这些设置。" action={<Globe2 size={20} />} />
     <Problem message={error} retry={reload} />
-    {settings ? <SiteSettingsForm settings={settings} onSaved={onSaved} /> : !error && <Loading label="正在读取站点设置" />}
+    {settings ? <>
+      <SiteSettingsForm settings={settings} onSaved={onSaved} />
+      <div className="form-columns site-assets">
+        <SiteAssetSettings kind="logo" url={settings.logoUrl} onSaved={onSaved} />
+        <SiteAssetSettings kind="icon" url={settings.iconUrl} onSaved={onSaved} />
+      </div>
+    </> : !error && <Loading label="正在读取站点设置" />}
   </section>;
 }
 
-function SiteSettingsForm({ settings, onSaved }: { settings: SiteSettings; onSaved(settings: SiteSettings): void }) {
+function SiteSettingsForm({ settings, onSaved }: { settings: SiteSettings; onSaved: ApplySettings }) {
   const [saved, setSaved] = useState(false);
-  const { register, handleSubmit, reset, setError, formState: { errors, isDirty, isSubmitting } } = useForm<SiteSettings>({ defaultValues: settings });
+  const { register, handleSubmit, reset, setError, formState: { errors, isDirty, isSubmitting } } = useForm<SiteTextSettings>({ defaultValues: textSettings(settings) });
   const submit = handleSubmit(async values => {
     setSaved(false);
     try {
       const result = await api<SiteSettings>(siteSettingsPath, undefined, { method: "PUT", body: values });
-      reset(result);
-      onSaved(result);
+      const updated = textSettings(result);
+      reset(updated);
+      await onSaved(updated);
       setSaved(true);
     } catch (error) {
       setError("root.server", { message: errorText(error) });
@@ -51,4 +65,71 @@ function SiteSettingsForm({ settings, onSaved }: { settings: SiteSettings; onSav
     {saved && !isDirty && <div className="notice good" role="status">站点设置已保存</div>}
     <div className="inline-actions"><Button type="submit" variant="primary" disabled={isSubmitting || !isDirty}>{isSubmitting ? "正在保存…" : "保存站点设置"}</Button></div>
   </form>;
+}
+
+function SiteAssetSettings({ kind, url, onSaved }: { kind: "logo" | "icon"; url?: string | null; onSaved: ApplySettings }) {
+  const input = useRef<HTMLInputElement>(null);
+  const [draft, setDraft] = useState<{ file: File; preview: string }>();
+  const [busy, setBusy] = useState<"upload" | "remove">();
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const icon = kind === "icon";
+  const label = icon ? "站点图标" : "站点 Logo";
+  const actionName = icon ? "图标" : " Logo";
+  const formats = icon ? "PNG、JPEG、WebP 或 ICO" : "PNG、JPEG 或 WebP";
+  const limit = icon ? "256 KiB" : "1 MiB";
+  const path = siteSettingsPath + "/assets/" + kind;
+  const preview = draft?.preview ?? url;
+
+  useEffect(() => {
+    if (draft) return () => URL.revokeObjectURL(draft.preview);
+  }, [draft]);
+
+  function choose(file?: File) {
+    setDraft(undefined);
+    setError("");
+    setNotice("");
+    if (!file) return;
+    if (!(icon ? /\.(png|jpe?g|webp|ico)$/i : /\.(png|jpe?g|webp)$/i).test(file.name)) {
+      setError("请选择 " + formats + " 图片。");
+    } else if (!file.size || file.size > siteAssetMaxBytes[kind]) {
+      setError("请选择非空且不超过 " + limit + " 的图片。");
+    } else {
+      setDraft({ file, preview: URL.createObjectURL(file) });
+      return;
+    }
+    if (input.current) input.current.value = "";
+  }
+
+  async function save(method: "PUT" | "DELETE") {
+    if (busy || (method === "PUT" && !draft)) return;
+    setBusy(method === "PUT" ? "upload" : "remove");
+    setError("");
+    setNotice("");
+    try {
+      const result = await api<SiteSettings>(path, undefined, { method, body: method === "PUT" ? draft?.file : undefined });
+      await onSaved(icon ? { iconUrl: result.iconUrl } : { logoUrl: result.logoUrl });
+      setDraft(undefined);
+      if (input.current) input.current.value = "";
+      setNotice(label + (method === "PUT" ? "已更新。" : "已移除。"));
+    } catch (failure) {
+      setError(errorText(failure));
+    } finally {
+      setBusy(undefined);
+    }
+  }
+
+  return <fieldset className="stack site-asset" disabled={Boolean(busy)}>
+    <legend>{label}</legend>
+    <div className="site-asset-preview">{preview ? <img src={preview} alt={label + "预览"} /> : <><ImageIcon size={22} aria-hidden="true" />默认</>}</div>
+    <Field label="选择文件" help={"支持 " + formats + "，最大 " + limit + "。"}>
+      <input ref={input} type="file" accept={".png,.jpg,.jpeg,.webp" + (icon ? ",.ico" : "")} onChange={event => choose(event.currentTarget.files?.[0])} />
+    </Field>
+    <Problem message={error} />
+    {notice && <div className="notice good" role="status">{notice}</div>}
+    <div className="inline-actions">
+      <Button type="button" disabled={!draft} onClick={() => void save("PUT")}>{busy === "upload" ? "正在上传…" : (url ? "更换" : "上传") + actionName}</Button>
+      {url && <Button type="button" variant="ghost" onClick={() => void save("DELETE")}>{busy === "remove" ? "正在移除…" : "移除" + actionName}</Button>}
+    </div>
+  </fieldset>;
 }

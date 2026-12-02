@@ -45,6 +45,8 @@ export const passwordHash = (password: string) => hash(password, { algorithm: Al
 export const passwordMatches = (digest: string, password: string) => verify(digest, password);
 export const maskedToken = (value: string) => '••••' + (value.length > 8 ? value.slice(-4) : '');
 export const credentialContext = (account: { id: string; workspaceId: string; provider: string }) => ['credential:v1', account.workspaceId, account.provider, account.id].join(':');
+export const githubSourceCredentialContext = (source: { id: string; workspaceId: string; projectId: string; owner: string; repository: string }) =>
+  ['github-source:v1', source.workspaceId, source.projectId, source.id, source.owner, source.repository].join(':');
 
 export const scopes = [
   'projects:read', 'projects:write', 'accounts:read', 'accounts:write', 'deployments:read', 'deployments:write',

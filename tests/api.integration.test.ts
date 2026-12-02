@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, expect, test, vi } from 'vitest';
 import type { HostingProvider } from '../packages/provider-sdk/src/index.ts';
+import { createDatabase } from '../packages/database/src/index.ts';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -122,6 +123,45 @@ test.skipIf(!enabled)('Vercel Team IDs preserve case and become fixed when share
   expect((await update({ accountId: teamId })).data.code).toBe('ACCOUNT_ID_IN_USE');
 });
 
+test.skipIf(!enabled)('site assets use verified image types, show publicly, and preserve the other settings', async () => {
+  const login = await call('/auth/login', { method: 'POST', body: {
+    email: 'integration-admin@deploy.test', password: 'integration-only-strong-password',
+  } });
+  const auth = login.response.headers.get('set-cookie')!.split(';')[0];
+  const settingsPath = '/system/site-settings';
+  const logo = settingsPath + '/assets/logo';
+  const icon = settingsPath + '/assets/icon';
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=', 'base64');
+  try {
+    expect((await call(logo, { method: 'PUT', binary: png, auth, sendOrigin: false })).response.status).toBe(403);
+    expect((await call(logo, { method: 'PUT', binary: Buffer.from('<svg></svg>'), auth })).response.status).toBe(400);
+    expect((await call(logo, { method: 'PUT', binary: png.subarray(0, 24), auth })).response.status).toBe(400);
+    expect((await call(icon, { method: 'PUT', binary: Buffer.alloc(256 * 1024 + 1), auth })).response.status).toBe(413);
+    const savedLogo = await call(logo, { method: 'PUT', binary: png, auth });
+    expect(savedLogo.response.status, JSON.stringify(savedLogo.data)).toBe(200);
+    const savedIcon = await call(icon, { method: 'PUT', binary: png, auth });
+    expect(savedIcon.data.logoUrl).toBe(savedLogo.data.logoUrl);
+    expect(savedIcon.data.iconUrl).toMatch(/\/assets\/icon\?v=/);
+    for (const url of [savedIcon.data.logoUrl, savedIcon.data.iconUrl]) {
+      const image = await fetch(origin + url);
+      expect(image.status).toBe(200);
+      expect(image.headers.get('content-type')).toBe('image/png');
+      expect(image.headers.get('x-content-type-options')).toBe('nosniff');
+      expect(Buffer.from(await image.arrayBuffer())).toEqual(png);
+    }
+    const { title, subtitle, copyrightText } = savedIcon.data;
+    const sameText = await call(settingsPath, { method: 'PUT', body: { title, subtitle, copyrightText }, auth });
+    expect(sameText.data.iconUrl).toBe(savedIcon.data.iconUrl);
+    const removed = await call(logo, { method: 'DELETE', auth });
+    expect(removed.data.logoUrl).toBeUndefined();
+    expect(removed.data.iconUrl).toBe(savedIcon.data.iconUrl);
+    expect((await fetch(origin + savedIcon.data.logoUrl)).status).toBe(404);
+  } finally {
+    await call(logo, { method: 'DELETE', auth });
+    await call(icon, { method: 'DELETE', auth });
+  }
+});
+
 test.skipIf(!enabled)('real HTTP sessions, scoped access, immutable upload, and durable idempotent batch', async () => {
   const openapi = await (await fetch(origin + '/api/docs-json')).json();
   expect(openapi.paths['/api/v1/uploads/{id}/content'].put.requestBody.content['application/octet-stream'].schema.format).toBe('binary');
@@ -165,6 +205,24 @@ test.skipIf(!enabled)('real HTTP sessions, scoped access, immutable upload, and 
   expect(sharedEdit.response.status).toBe(409);
   const recipient = await call('/provider-accounts', { workspace: space.data.id });
   expect(recipient.data.items.map((item: { id: string }) => item.id)).toContain(share.data.id);
+  const localDb = createDatabase(database);
+  try {
+    await localDb.providerQuotaSnapshot.createMany({ data: [account.data.id, share.data.id].map(accountId => ({
+      accountId, metric: 'project-usage', source: 'PROVIDER_API', used: 8,
+    })) });
+  } finally { await localDb.$disconnect(); }
+  const configured = await call('/provider-accounts/' + account.data.id + '/quota', { method: 'PATCH', body: { metric: 'project-usage', limit: 12 } });
+  expect(configured.response.status).toBe(200);
+  const usage = await call('/provider-accounts/usage');
+  expect(usage.response.status, JSON.stringify(usage.data)).toBe(200);
+  expect(usage.data.items).toContainEqual(expect.objectContaining({ id: account.data.id, scope: 'ACCOUNT', published: 0,
+    remoteUsed: 8, limit: 12, limitSource: 'ADMIN_CONFIG', remaining: 4, observedAt: expect.any(String) }));
+  expect(JSON.stringify(usage.data)).not.toMatch(/"(credential|ciphertext|accountId)":/);
+  const sharedUsage = await call('/provider-accounts/usage', { workspace: space.data.id });
+  expect(sharedUsage.data.items).toEqual([expect.objectContaining({ id: share.data.id, scope: 'WORKSPACE',
+    remoteUsed: null, limit: null, remaining: null, observedAt: null })]);
+  expect((await call('/provider-accounts/' + share.data.id + '/usage/refresh', { method: 'POST', workspace: space.data.id })).data.code)
+    .toBe('SHARED_ACCOUNT');
   const remote = await call('/provider-accounts/' + share.data.id + '/remote-projects', { workspace: space.data.id });
   expect(remote.data.items).toEqual([]);
   const revoked = await call('/provider-accounts/' + account.data.id + '/share/' + space.data.id, { method: 'DELETE' });

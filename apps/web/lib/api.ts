@@ -43,14 +43,16 @@ export async function api<T>(path: string, workspace?: string, request?: {
   method?: string; body?: unknown; headers?: HeadersInit; signal?: AbortSignal;
 }): Promise<T> {
   const headers = scopedHeaders(workspace, request?.headers);
-  if (request?.body !== undefined) headers.set("Content-Type", "application/json");
+  const value = request?.body;
+  const body = value instanceof Blob ? value : value === undefined ? undefined : JSON.stringify(value);
+  if (body !== undefined) headers.set("Content-Type", body instanceof Blob ? "application/octet-stream" : "application/json");
   const response = await checked(await fetch(apiPath + path, {
-    method: request?.method ?? (request?.body === undefined ? "GET" : "POST"),
+    method: request?.method ?? (body === undefined ? "GET" : "POST"),
     credentials: "same-origin", cache: "no-store", headers,
-    body: request?.body === undefined ? undefined : JSON.stringify(request.body), signal: request?.signal
+    body, signal: request?.signal
   }));
-  const body = await response.text();
-  return body ? JSON.parse(body) as T : undefined as T;
+  const result = await response.text();
+  return result ? JSON.parse(result) as T : undefined as T;
 }
 
 export async function items<T>(path: string, workspace: string, signal?: AbortSignal) {

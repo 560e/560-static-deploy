@@ -182,6 +182,11 @@ export const pages: HostingProvider = {
     }));
   },
 
+  async projectLimit() {
+    // Cloudflare documents a default account limit with possible exceptions.
+    return { limit: 100, source: "PLAN_REFERENCE" };
+  },
+
   async deploy(input) {
     const api = cloudflare(input.credentials);
     const name = projectName(input.name);

@@ -16,6 +16,13 @@ import { ApiError, missing, page, pageQuery, paginated, parse, routing, uuid } f
 import { projectIn } from './project-accounts.controller.ts';
 
 const artifactView = { id: true, filename: true, fileCount: true, totalBytes: true, sha256: true, createdAt: true } as const;
+const githubVersion = { where: { githubSourceKey: { not: null } }, select: { id: true }, take: 1 } as const;
+const protectedOriginal = () => new ApiError(403, 'ORIGINAL_NOT_DOWNLOADABLE', 'GitHub 仓库原件只用于服务端审计');
+
+function downloadableVersion<T extends { artifact: { versions: { id: string }[] } }>(version: T) {
+  const { versions, ...artifact } = version.artifact;
+  return { ...version, artifact, canDownload: versions.length === 0 };
+}
 
 @Controller()
 export class ArtifactsController {
@@ -173,10 +180,11 @@ export class ArtifactsController {
   async versions(@Req() request: Request, @Param('id') id: string, @Query() query: Request['query']) {
     const actor = await this.ctx.identity(request, 'artifacts:read');
     await projectIn(this.ctx, actor, id);
-    return paginated(await this.ctx.db.projectVersion.findMany({
+    const versions = await this.ctx.db.projectVersion.findMany({
       where: { projectId: id, workspaceId: actor.workspaceId, deletedAt: null },
-      orderBy: { number: 'desc' }, include: { artifact: { select: artifactView } }, ...pageQuery(query),
-    }), page(query).limit);
+      orderBy: { number: 'desc' }, include: { artifact: { select: { ...artifactView, versions: githubVersion } } }, ...pageQuery(query),
+    });
+    return paginated(versions.map(downloadableVersion), page(query).limit);
   }
 
   @Get('versions/:id')
@@ -184,16 +192,17 @@ export class ArtifactsController {
     const actor = await this.ctx.identity(request, 'artifacts:read');
     const version = await this.ctx.db.projectVersion.findFirst({
       where: { id: parse(uuid, id), workspaceId: actor.workspaceId, deletedAt: null, project: { deletedAt: null } },
-      include: { artifact: { select: { ...artifactView, manifest: true } } },
+      include: { artifact: { select: { ...artifactView, manifest: true, versions: githubVersion } } },
     });
     if (!version) throw missing();
-    return version;
+    return downloadableVersion(version);
   }
 
   @Post('versions/:id/download-link')
   async downloadLink(@Req() request: Request, @Param('id') id: string) {
     const actor = await this.ctx.identity(request, 'artifacts:read');
     const version = await this.version(request, id);
+    if (!version.canDownload) throw protectedOriginal();
     const expiresAt = Date.now() + 120000;
     const ticket = this.ctx.cipher.seal(JSON.stringify({ id, workspaceId: version.workspaceId, userId: actor.user.id, expiresAt }), 'version-download');
     return { url: '/api/v1/versions/' + id + '/download?ticket=' + Buffer.from(JSON.stringify(ticket)).toString('base64url'), expiresAt: new Date(expiresAt) };
@@ -217,7 +226,10 @@ export class ArtifactsController {
     } else {
       artifactId = (await this.version(request, id)).artifactId;
     }
-    const artifact = await this.ctx.db.artifact.findUniqueOrThrow({ where: { id: artifactId } });
+    const artifact = await this.ctx.db.artifact.findUniqueOrThrow({
+      where: { id: artifactId }, include: { versions: githubVersion },
+    });
+    if (artifact.versions.length) throw protectedOriginal();
     const body = await this.ctx.storage.get(artifact.originalKey);
     response.setHeader('Content-Type', 'application/octet-stream');
     response.setHeader('Content-Disposition', "attachment; filename*=UTF-8''" + encodeURIComponent(artifact.filename).replace(/['()*]/g, c => '%' + c.charCodeAt(0).toString(16)));

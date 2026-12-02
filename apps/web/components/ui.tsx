@@ -10,9 +10,13 @@ import { formatBytes, providerNames, statusNames, webUrl, type ProviderId } from
 import { Button } from "./button";
 
 export function Brand({ large = false, settings }: { large?: boolean; settings: SiteSettings }) {
-  const { title, subtitle } = settings;
+  const { title, subtitle, logoUrl } = settings;
+  const [brokenLogo, setBrokenLogo] = useState<string>();
+  const showLogo = logoUrl && brokenLogo !== logoUrl;
   return <div className={large ? "brand brand-large" : "brand"}>
-    <span className="brand-mark" aria-hidden="true"><PackageOpen strokeWidth={2.15} /></span>
+    <span className={showLogo ? "brand-mark custom-logo" : "brand-mark"} aria-hidden="true">{showLogo
+      ? <img className="brand-logo" src={logoUrl} alt="" onError={() => setBrokenLogo(logoUrl)} />
+      : <PackageOpen strokeWidth={2.15} />}</span>
     <span><strong title={title}>{title}</strong>{subtitle && <small title={subtitle}>{subtitle}</small>}</span>
   </div>;
 }

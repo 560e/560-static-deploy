@@ -16,12 +16,21 @@ const exception = /^(?:CNAME|LICENSE|README|robots\.txt)$/i;
 
 export class InvalidArtifact extends Error {}
 
-export function normalizeAssetPath(input: string, directory = false) {
+function normalizePortablePath(input: string) {
   const name = input.normalize('NFC').replace(/\/$/, '');
   const parts = name.split('/');
   if (name.length > 220 || parts.length > 24 || parts.some(part =>
     !part || part.length > 120 || part === '.' || part === '..' || part.endsWith('.') || part.endsWith(' ') ||
-    (part.startsWith('.') && part !== '.well-known') || blockedNames.test(part) || blockedPart.test(part) || devices.test(part))) {
+    blockedPart.test(part) || devices.test(part))) {
+    throw new InvalidArtifact('包含不受支持的静态资源路径');
+  }
+  return name;
+}
+
+export function normalizeAssetPath(input: string, directory = false) {
+  const name = normalizePortablePath(input);
+  const parts = name.split('/');
+  if (parts.some(part => (part.startsWith('.') && part !== '.well-known') || blockedNames.test(part))) {
     throw new InvalidArtifact('包含不受支持的静态资源路径');
   }
   if (!directory && !exception.test(parts.at(-1)!) && !extensions.has(extname(name).slice(1).toLowerCase())) {
@@ -95,7 +104,10 @@ function entryStream(zip: ZipFile, entry: Entry) {
   });
 }
 
-async function unpack(source: Readable, directory: string, requestedRoot?: string) {
+const githubExecutableRoots = new Set(['edge-functions', 'cloud-functions', 'node-functions', 'middleware.js', 'middleware.ts']);
+const githubMetadata = new Set(['.gitignore', '.gitattributes', '.gitmodules', '.nojekyll', '.editorconfig']);
+
+async function unpack(source: Readable, directory: string, requestedRoot?: string, githubArchive = false) {
   const zipPath = join(dirname(directory), randomUUID() + '.zip');
   const extracted = join(dirname(directory), randomUUID());
   let zip: ZipFile | undefined;
@@ -104,30 +116,58 @@ async function unpack(source: Readable, directory: string, requestedRoot?: strin
     zip = await openZip(zipPath);
     if (zip.entryCount > limits.count * 2) throw new InvalidArtifact('ZIP 条目过多');
     let bytes = 0;
+    let count = 0;
+    let wrapper: string | undefined;
+    let selectedPrefix: string | undefined;
     const files: ManifestFile[] = [];
     const names = new Set<string>();
     const portablePaths = new Map<string, PathEntry>();
     for (let entry = await nextEntry(zip); entry; entry = await nextEntry(zip)) {
       const isDirectory = entry.fileName.endsWith('/');
-      const name = normalizeAssetPath(entry.fileName, isDirectory);
-      const folded = name.toLowerCase();
+      const archiveName = githubArchive ? normalizePortablePath(entry.fileName) : normalizeAssetPath(entry.fileName, isDirectory);
+      const folded = archiveName.toLowerCase();
       const kind = (entry.externalFileAttributes >>> 16) & 0xf000;
-      if (names.has(folded) || (kind !== 0 && kind !== (isDirectory ? 0x4000 : 0x8000))) {
+      if (names.has(folded) || entry.isEncrypted() || ![0, 8].includes(entry.compressionMethod) ||
+        (kind !== 0 && kind !== (isDirectory ? 0x4000 : 0x8000))) {
         throw new InvalidArtifact('ZIP 文件冲突或包含非普通文件');
       }
       names.add(folded);
-      registerAssetPath(portablePaths, name, isDirectory);
+      registerAssetPath(portablePaths, archiveName, isDirectory);
+      let name = archiveName;
+      if (githubArchive) {
+        const outerDirectory = archiveName.split('/')[0];
+        if (wrapper === undefined) {
+          wrapper = outerDirectory;
+          selectedPrefix = wrapper + (requestedRoot === '.' ? '/' : '/' + requestedRoot + '/');
+        }
+        if (wrapper !== outerDirectory || (!isDirectory && archiveName === wrapper)) {
+          throw new InvalidArtifact('GitHub ZIP 需要唯一顶层包装目录');
+        }
+      }
+      let selected = !githubArchive || (selectedPrefix !== undefined && archiveName.startsWith(selectedPrefix));
+      if (githubArchive && selected) {
+        const relative = archiveName.slice(selectedPrefix!.length);
+        const rootName = relative.split('/')[0].toLowerCase();
+        const metadata = (rootName === '.github' && (isDirectory || relative.includes('/'))) ||
+          (!isDirectory && githubMetadata.has(relative.toLowerCase()));
+        if (metadata) selected = false;
+        else {
+          name = normalizeAssetPath(relative, isDirectory);
+          if (githubExecutableRoots.has(rootName)) throw new InvalidArtifact('发布目录包含服务端入口');
+        }
+      }
       if (isDirectory) continue;
-      if (files.length === limits.count || entry.uncompressedSize > limits.single ||
+      if (++count > limits.count || entry.uncompressedSize > limits.single ||
         (entry.uncompressedSize > 1024 * 1024 && entry.uncompressedSize > entry.compressedSize * 300)) {
         throw new InvalidArtifact('ZIP 超出文件数量、大小或压缩倍率限制');
       }
       if ((bytes += entry.uncompressedSize) > limits.total) throw new InvalidArtifact('ZIP 展开体积超出限制');
+      if (!selected) continue;
       const written = await copyBounded(await entryStream(zip, entry), join(extracted, name), entry.uncompressedSize);
       files.push({ path: name, ...written });
     }
     const folders = files.filter(file => posix.basename(file.path) === 'index.html').map(file => posix.dirname(file.path));
-    const root = requestedRoot !== undefined ? (requestedRoot === '.' ? '.' : normalizeAssetPath(requestedRoot, true)) :
+    const root = githubArchive ? '.' : requestedRoot !== undefined ? (requestedRoot === '.' ? '.' : normalizeAssetPath(requestedRoot, true)) :
       folders.includes('.') ? '.' : folders.length === 1 ? folders[0] : undefined;
     if (!root || !folders.includes(root)) throw new InvalidArtifact('请指定包含 index.html 的唯一发布根目录');
     const prefix = root === '.' ? '' : root + '/';
@@ -154,6 +194,14 @@ export async function prepareArtifact(source: Readable, filename: string, direct
   if (ext !== '.zip' && ext !== '.html' && ext !== '.htm') throw new InvalidArtifact('支持 HTML 或 ZIP');
   const files = ext === '.zip' ? await unpack(source, directory, root) :
     [{ path: 'index.html', ...await copyBounded(source, join(directory, 'index.html'), limits.single) }];
+  return buildManifest(files);
+}
+
+export async function prepareGitHubArchive(source: Readable, directory: string, root: string): Promise<ManifestV1> {
+  return buildManifest(await unpack(source, directory, root === '.' ? root : normalizeAssetPath(root, true), true));
+}
+
+function buildManifest(files: ManifestFile[]): ManifestV1 {
   if (!files.some(file => file.path === 'index.html' && file.size > 0)) throw new InvalidArtifact('缺少有效的 index.html');
   files.sort((left, right) => Buffer.from(left.path).compare(Buffer.from(right.path)));
   return {

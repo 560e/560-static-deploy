@@ -4,14 +4,15 @@
   "private": true,
   "dependencies": {
     "@560/database": "workspace:*",
+    "@560/deployments": "workspace:*",
     "@560/security": "workspace:*",
     "@560/storage": "workspace:*",
     "@560/validation": "workspace:*",
-    "@560/deployments": "workspace:*",
     "@nestjs/common": "11.2.12",
     "@nestjs/core": "11.2.12",
     "@nestjs/platform-express": "11.2.12",
     "@nestjs/swagger": "11.2.6",
+    "image-size": "2.3.0",
     "reflect-metadata": "0.2.2",
     "rxjs": "7.8.2",
     "zod": "4.6.7"

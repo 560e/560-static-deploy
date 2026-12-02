@@ -7,6 +7,7 @@ import { Prisma } from '@560/database';
 import { credentialContext, maskedToken } from '@560/security';
 import { ApiContext, APP, type Identity } from './context.ts';
 import { ApiError, missing, name, page, pageQuery, paginated, parse, routing, slug, uuid } from './common.ts';
+import { accountsUsage, usageAccountSelect, usageMaxAgeMs } from './provider-usage.ts';
 
 const projectInput = z.object({
   name, slug, routing: routing.default('STATIC'), description: z.string().max(5000).default(''),
@@ -191,16 +192,22 @@ export class ProjectAccountsController {
     const accounts = await this.ctx.db.providerAccount.findMany({
       where: { workspaceId: actor.workspaceId, enabled: true, deletedAt: null, connection: 'CONNECTED' },
       select: {
-        ...accountPublic, quotaSnapshots: { orderBy: { observedAt: 'desc' }, take: 20 },
+        ...accountPublic, quotaSnapshots: {
+          where: { metric: { in: ['max-file-bytes', 'max-files', 'project-usage'] }, OR: [
+            { source: 'ADMIN_CONFIG' }, { source: 'PROVIDER_API', metric: 'project-usage' },
+          ] },
+          orderBy: [{ observedAt: 'desc' }, { id: 'desc' }], distinct: ['metric', 'source'],
+        },
       },
     });
     const items = accounts.filter(account => {
       const file = account.quotaSnapshots.find(entry => entry.metric === 'max-file-bytes');
       const count = account.quotaSnapshots.find(entry => entry.metric === 'max-files');
-      const max = account.quotaSnapshots.find(entry => entry.metric === 'project-usage');
+      const limit = account.quotaSnapshots.find(entry => entry.metric === 'project-usage' && entry.source === 'ADMIN_CONFIG')?.limit;
+      const used = account.quotaSnapshots.find(entry => entry.metric === 'project-usage' && entry.source === 'PROVIDER_API')?.used;
       return !(file?.limit != null && data.maxFileSize != null && data.maxFileSize > file.limit) &&
         !(count?.limit != null && data.fileCount > count.limit) &&
-        !(max?.limit != null && max.used != null && max.used >= max.limit);
+        !(limit != null && used != null && used >= limit);
     });
     if (data.region) items.sort((a, b) => Number(b.region === data.region || b.area === data.region) - Number(a.region === data.region || a.area === data.region));
     return { items, cost: 'UNKNOWN' };
@@ -226,6 +233,48 @@ export class ProjectAccountsController {
       }
     }
     return { ...result, items: result.items.map(account => ({ ...account, accountIdEditable: editableIds.has(account.id) })) };
+  }
+
+  @Get('provider-accounts/usage')
+  async providerUsage(@Req() request: Request) {
+    const actor = await this.ctx.identity(request, 'accounts:read');
+    const accounts = await this.ctx.db.providerAccount.findMany({
+      where: { workspaceId: actor.workspaceId, deletedAt: null }, select: usageAccountSelect,
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    });
+    return { items: await accountsUsage(this.ctx, actor.workspaceId, accounts) };
+  }
+
+  @Post('provider-accounts/:id/usage/refresh')
+  async refreshProviderUsage(@Req() request: Request, @Param('id') id: string, @Body() body: unknown) {
+    const actor = await this.ctx.identity(request, 'accounts:write');
+    const account = await accountIn(this.ctx, actor, id);
+    const { force } = parse(z.object({ force: z.boolean().optional() }), body ?? {});
+    if (account.sourceAccountId) throw new ApiError(409, 'SHARED_ACCOUNT', '共享账户的远程用量仅对所有者可见');
+    if (!account.enabled || !account.credential || account.connection !== 'CONNECTED') {
+      throw new ApiError(409, 'ACCOUNT_DISABLED', '请启用托管账户并验证连接');
+    }
+    const [previous] = await accountsUsage(this.ctx, actor.workspaceId, [account]);
+    if (!force && previous.observedAt && Date.now() - previous.observedAt.getTime() < usageMaxAgeMs) return previous;
+    await this.ctx.throttle('provider-usage:' + actor.workspaceId, 120, 60);
+    const key = 'deploy560:provider-usage:' + id;
+    const lease = randomUUID();
+    if (!await this.ctx.redis.set(key, lease, 'PX', 120_000, 'NX')) {
+      throw new ApiError(409, 'USAGE_REFRESH_BUSY', '正在刷新此账户的用量，请稍后查看');
+    }
+    try {
+      await this.collectAccountUsage(actor, request, account);
+    } catch (error) {
+      if (error instanceof ProviderError) {
+        throw new ApiError(error.code === 'RATE_LIMITED' ? 429 : 502, error.code, '服务商用量暂时无法读取，请检查账户权限或稍后刷新');
+      }
+      throw error;
+    } finally {
+      await this.ctx.redis.eval("if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) end", 1, key, lease)
+        .catch(() => undefined);
+    }
+    const [updated] = await accountsUsage(this.ctx, actor.workspaceId, [account]);
+    return updated;
   }
 
   @Post('provider-accounts')
@@ -258,10 +307,12 @@ export class ProjectAccountsController {
     if (account.sourceAccountId && (token || enabled === true)) throw new ApiError(409, 'SHARED_ACCOUNT', '共享账户的凭证与启用状态由所有者维护');
     const credential = token ? { ...this.ctx.cipher.seal(token, credentialContext(account)), masked: maskedToken(token) } : undefined;
     return this.ctx.db.$transaction(async tx => {
+      if (accountId !== undefined || credential) {
+        await tx.$queryRaw(Prisma.sql`SELECT id FROM provider_accounts WHERE id = CAST(${account.id} AS uuid) FOR UPDATE`);
+      }
       let accountIdChanged = false;
       if (accountId !== undefined) {
         if (account.provider === 'tencent-edgeone') throw new ApiError(400, 'INVALID_INPUT', '此托管平台使用账户区域');
-        await tx.$queryRaw(Prisma.sql`SELECT id FROM provider_accounts WHERE id = CAST(${account.id} AS uuid) FOR UPDATE`);
         const current = await tx.providerAccount.findFirst({
           where: { id: account.id, deletedAt: null }, select: { accountId: true, _count: { select: { targets: true } } },
         });
@@ -275,8 +326,12 @@ export class ProjectAccountsController {
             const label = account.provider === 'vercel' ? 'Vercel Team ID' : 'Cloudflare Account ID';
             throw new ApiError(409, 'ACCOUNT_ID_IN_USE', '已关联发布目标或共享的账户不能更改 ' + label);
           }
-          await tx.providerQuotaSnapshot.deleteMany({ where: { accountId: account.id, source: 'PROVIDER_API' } });
         }
+      }
+      if (!account.sourceAccountId && (accountIdChanged || credential)) {
+        await tx.providerQuotaSnapshot.deleteMany({ where: { accountId: account.id, OR: [
+          { source: 'PROVIDER_API' }, { metric: 'project-limit' },
+        ] } });
       }
       const result = await tx.providerAccount.update({
         where: { id: account.id, deletedAt: null },
@@ -412,10 +467,36 @@ export class ProjectAccountsController {
   async syncAccount(@Req() request: Request, @Param('id') id: string) {
     const actor = await this.ctx.identity(request, 'accounts:write');
     const account = await accountIn(this.ctx, actor, id);
+    if (!account.sourceAccountId) return { items: await this.collectAccountUsage(actor, request, account) };
     const { items } = await this.remoteProjects(request, id);
-    await this.ctx.db.providerQuotaSnapshot.create({ data: { accountId: id, metric: 'project-usage', source: account.sourceAccountId ? 'PLATFORM_COUNT' : 'PROVIDER_API', used: items.length } });
+    await this.ctx.db.providerQuotaSnapshot.create({ data: { accountId: id, metric: 'project-usage', source: 'PLATFORM_COUNT', used: items.length } });
     await this.ctx.audit(actor, request, 'account.sync', id);
     return { items };
+  }
+
+  private async collectAccountUsage(actor: Identity, request: Request, account: Awaited<ReturnType<typeof accountIn>>) {
+    if (!account.enabled || !account.credential) throw new ApiError(409, 'ACCOUNT_DISABLED', '该账户目前不可用');
+    const provider = getProvider(account.provider);
+    const credentials = providerCredentials(account, this.ctx.cipher.open(account.credential, credentialContext(account)));
+    const observedAt = new Date();
+    const [items, ceiling] = await Promise.all([
+      provider.listProjects(credentials), provider.projectLimit?.(credentials).catch(() => undefined),
+    ]);
+    const { id: accountId, credential } = account;
+    await this.ctx.db.$transaction(async tx => {
+      await tx.$queryRaw(Prisma.sql`SELECT id FROM provider_accounts WHERE id = CAST(${accountId} AS uuid) FOR UPDATE`);
+      const current = await tx.providerAccount.findFirst({
+        where: { id: accountId, workspaceId: actor.workspaceId, deletedAt: null, enabled: true, accountId: account.accountId,
+          credential: { updatedAt: credential.updatedAt } }, select: { id: true },
+      });
+      if (!current) throw new ApiError(409, 'ACCOUNT_CHANGED', '账户配置已更新，请重新刷新用量');
+      await tx.providerQuotaSnapshot.createMany({ data: [
+        { accountId, metric: 'project-usage', source: 'PROVIDER_API', used: new Set(items.map(item => item.id)).size, observedAt },
+        ...(provider.projectLimit ? [{ accountId, metric: 'project-limit', source: ceiling?.source ?? 'UNKNOWN', limit: ceiling?.limit, observedAt }] : []),
+      ] });
+      await this.ctx.audit(actor, request, 'account.sync', accountId, tx);
+    });
+    return items;
   }
 
   @Patch('provider-accounts/:id/quota')
@@ -437,7 +518,9 @@ export class ProjectAccountsController {
   async quota(@Req() request: Request, @Param('id') id: string) {
     const actor = await this.ctx.identity(request, 'accounts:read');
     await accountIn(this.ctx, actor, id);
-    const items = await this.ctx.db.providerQuotaSnapshot.findMany({ where: { accountId: id }, distinct: ['metric', 'source'], orderBy: { observedAt: 'desc' } });
+    const items = await this.ctx.db.providerQuotaSnapshot.findMany({
+      where: { accountId: id, metric: { not: 'project-limit' } }, distinct: ['metric', 'source'], orderBy: { observedAt: 'desc' },
+    });
     return { items, source: items.length ? undefined : 'UNKNOWN' };
   }
 }

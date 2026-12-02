@@ -1,15 +1,17 @@
 import { expect, test } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 
-test.skip(!process.env.TEST_DATABASE_URL || !process.env.TEST_REDIS_URL, 'Requires isolated PostgreSQL and Redis');
+const requiresServices = !process.env.TEST_DATABASE_URL || !process.env.TEST_REDIS_URL;
 
 const settingsPath = '/api/v1/system/site-settings';
 const admin = { email: 'integration-admin@deploy.test', password: 'integration-only-strong-password' };
 
 test('platform site settings are saved and update the workbench, login, and browser title', async ({ page, browser, baseURL }) => {
+  test.skip(requiresServices, 'Requires isolated PostgreSQL and Redis');
   const originalResponse = await page.request.get(settingsPath);
   expect(originalResponse.status()).toBe(200);
-  const { title, subtitle, copyrightText } = await originalResponse.json();
+  const originalSettings = await originalResponse.json();
+  const { title, subtitle, copyrightText } = originalSettings;
   await page.goto('/');
   await page.getByLabel('邮箱').fill(admin.email);
   await page.getByLabel('密码', { exact: true }).fill(admin.password);
@@ -46,7 +48,7 @@ test('platform site settings are saved and update the workbench, login, and brow
       await expect(publicPage.getByText(nextSubtitle, { exact: true })).toBeVisible();
       await expect(publicPage.getByRole('contentinfo')).toContainText('五六零人工智能 · ' + nextCopyright);
       const settings = await (await publicPage.request.get(settingsPath)).json();
-      expect(settings).toEqual({ title: nextTitle, subtitle: nextSubtitle, copyrightText: nextCopyright });
+      expect(settings).toEqual({ ...originalSettings, title: nextTitle, subtitle: nextSubtitle, copyrightText: nextCopyright });
     } finally {
       await publicPage.close();
     }
@@ -57,10 +59,13 @@ test('platform site settings are saved and update the workbench, login, and brow
 });
 
 test('site settings writes require a same-origin platform administrator session', async ({ page, playwright, baseURL }) => {
+  test.skip(requiresServices, 'Requires isolated PostgreSQL and Redis');
   const origin = { Origin: baseURL! };
   const before = await page.request.get(settingsPath);
   expect(before.status()).toBe(200);
-  const data = await before.json();
+  const originalSettings = await before.json();
+  const { title, subtitle, copyrightText } = originalSettings;
+  const data = { title, subtitle, copyrightText };
   expect((await page.request.put(settingsPath, { headers: origin, data })).status()).toBe(401);
   const signedIn = await page.request.post('/api/v1/auth/login', { headers: origin, data: admin });
   expect(signedIn.status()).toBe(201);
@@ -83,10 +88,93 @@ test('site settings writes require a same-origin platform administrator session'
     expect((await request.put(settingsPath, { headers: { ...origin, Authorization: 'Bearer ' + bearer }, data })).status()).toBe(403);
     expect((await request.post('/api/v1/auth/login', { headers: origin, data: member })).status()).toBe(201);
     expect((await request.put(settingsPath, { headers, data })).status()).toBe(403);
-    expect(await (await request.get(settingsPath)).json()).toEqual(data);
+    expect(await (await request.get(settingsPath)).json()).toEqual(originalSettings);
   } finally {
     await request.dispose();
     await page.request.delete('/api/v1/api-tokens/' + tokenId, { headers });
     await page.request.delete('/api/v1/members/' + (await added.json()).id, { headers });
   }
+});
+
+test('site logo and favicon can be previewed, uploaded independently and removed', async ({ page, browser, baseURL }) => {
+  const logoUrl = settingsPath + '/assets/logo?v=logo-fixture';
+  const replacedLogoUrl = settingsPath + '/assets/logo?v=replacement-fixture';
+  const iconUrl = settingsPath + '/assets/icon?v=icon-fixture';
+  let settings: { title: string; subtitle: string; copyrightText: string; logoUrl?: string; iconUrl?: string } = {
+    title: '站点图片验收', subtitle: 'Static Deploy', copyrightText: '',
+  };
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+nmSgAAAAASUVORK5CYII=', 'base64');
+  const fixture = { name: 'branding.png', mimeType: 'image/png', buffer: png };
+  const session = {
+    user: { id: 'asset-admin', email: 'asset-admin@deploy.test', name: '平台管理员', globalAdmin: true },
+    workspaces: [{ id: 'asset-workspace', name: '站点图片验收空间', role: 'ADMIN' }],
+  };
+  await page.route('**/api/v1/auth/session', route => route.fulfill({ json: session }));
+  await page.route('**' + settingsPath, route => {
+    if (route.request().method() === 'PUT') {
+      const textFields = route.request().postDataJSON();
+      expect(Object.keys(textFields).sort()).toEqual(['copyrightText', 'subtitle', 'title']);
+      settings = { ...settings, ...textFields };
+    }
+    return route.fulfill({ json: settings });
+  });
+  await page.route('**/api/v1/system/stats', route => route.fulfill({ json: {} }));
+  await page.route('**/api/v1/system/health', route => route.fulfill({ json: {} }));
+  await page.route('**/api/v1/{audit-logs,project-reports,provider-accounts}*', route => route.fulfill({ json: { items: [] } }));
+  await page.route('**' + settingsPath + '/assets/**', async route => {
+    const request = route.request();
+    const kind = new URL(request.url()).pathname.endsWith('/logo') ? 'logo' : 'icon';
+    const key = kind === 'logo' ? 'logoUrl' : 'iconUrl';
+    if (request.method() === 'GET') return route.fulfill({ contentType: 'image/png', body: png });
+    if (request.method() === 'PUT') {
+      expect(request.headers()['content-type']).toBe('application/octet-stream');
+      expect(request.postDataBuffer()).toEqual(png);
+      const nextLogoUrl = settings.logoUrl ? replacedLogoUrl : logoUrl;
+      settings = { ...settings, [key]: kind === 'logo' ? nextLogoUrl : iconUrl };
+    } else if (request.method() === 'DELETE') {
+      delete settings[key];
+    }
+    return route.fulfill({ json: settings });
+  });
+
+  await page.goto('/settings');
+  const logo = page.getByRole('group', { name: '站点 Logo', exact: true });
+  const icon = page.getByRole('group', { name: '站点图标', exact: true });
+  await logo.getByLabel('选择文件').setInputFiles({ name: 'invalid.txt', mimeType: 'text/plain', buffer: Buffer.from('rejected') });
+  await expect(logo.getByRole('alert')).toContainText('PNG');
+  await logo.getByLabel('选择文件').setInputFiles(fixture);
+  await expect(logo.getByRole('img')).toHaveAttribute('src', /^blob:/);
+  await logo.getByRole('button', { name: '上传 Logo' }).click();
+  await expect(page.locator('.sidebar .brand-logo')).toHaveAttribute('src', logoUrl);
+
+  await icon.getByLabel('选择文件').setInputFiles(fixture);
+  await icon.getByRole('button', { name: '上传图标' }).click();
+  await expect(page.locator('head link[rel="icon"]')).toHaveAttribute('href', iconUrl);
+  await expect(page.locator('.sidebar .brand-logo')).toHaveAttribute('src', logoUrl);
+  await logo.getByLabel('选择文件').setInputFiles(fixture);
+  await logo.getByRole('button', { name: '更换 Logo' }).click();
+  await expect(page.locator('.sidebar .brand-logo')).toHaveAttribute('src', replacedLogoUrl);
+  await page.getByLabel('站点标题').fill('站点外观已保存');
+  await page.getByRole('button', { name: '保存站点设置' }).click();
+  await expect(page).toHaveTitle('站点外观已保存');
+  await expect(page.locator('.sidebar .brand-logo')).toHaveAttribute('src', replacedLogoUrl);
+  await expect(page.locator('head link[rel="icon"]')).toHaveAttribute('href', iconUrl);
+
+  const guest = await browser.newPage({ baseURL });
+  try {
+    await guest.route('**/api/v1/auth/session', route => route.fulfill({ status: 401, json: { message: '请登录' } }));
+    await guest.route('**' + settingsPath, route => route.fulfill({ json: settings }));
+    await guest.route('**' + settingsPath + '/assets/**', route => route.fulfill({ contentType: 'image/png', body: png }));
+    await guest.goto('/');
+    await expect(guest.locator('.login .brand-logo')).toHaveAttribute('src', replacedLogoUrl);
+    await expect(guest.locator('head link[rel="icon"]')).toHaveAttribute('href', iconUrl);
+  } finally {
+    await guest.close();
+  }
+
+  await icon.getByRole('button', { name: '移除图标' }).click();
+  await expect(page.locator('head link[rel="icon"]')).not.toHaveAttribute('href', iconUrl);
+  await expect(page.locator('.sidebar .brand-logo')).toHaveAttribute('src', replacedLogoUrl);
+  await logo.getByRole('button', { name: '移除 Logo' }).click();
+  await expect(page.locator('.sidebar .brand-logo')).toHaveCount(0);
 });

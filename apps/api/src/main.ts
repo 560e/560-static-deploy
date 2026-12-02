@@ -17,6 +17,8 @@ import { ArtifactsController } from './artifacts.controller.ts';
 import { DeploymentsController } from './deployments.controller.ts';
 import { ManagementController } from './management.controller.ts';
 import { SiteSettingsController } from './site-settings.controller.ts';
+import { GitHubSourceController } from './github-source.controller.ts';
+import { startGitHubPolling } from './github-source.ts';
 
 @Catch()
 class SafeErrorFilter implements ExceptionFilter {
@@ -68,7 +70,7 @@ async function start() {
 
   @Module({
     providers: [{ provide: APP, useValue: ctx }],
-    controllers: [ProjectAccountsController, ArtifactsController, DeploymentsController, ManagementController, SiteSettingsController],
+    controllers: [ProjectAccountsController, ArtifactsController, DeploymentsController, ManagementController, SiteSettingsController, GitHubSourceController],
   })
   class AppModule {}
 
@@ -96,6 +98,7 @@ async function start() {
   SwaggerModule.setup('api/docs', app, document, { jsonDocumentUrl: '/api/docs-json' });
   const port = Number(process.env.API_PORT || '4000');
   const server = await app.listen(port, process.env.API_HOST || '127.0.0.1');
+  const stopGitHubPolling = startGitHubPolling(ctx);
   server.requestTimeout = 300000;
   console.log('560 API listening on port ' + port);
 
@@ -103,7 +106,9 @@ async function start() {
   async function stop() {
     if (closing) return;
     closing = true;
+    const polling = stopGitHubPolling();
     await app.close();
+    await polling;
     await ctx.close();
   }
   process.once('SIGINT', () => { void stop(); });

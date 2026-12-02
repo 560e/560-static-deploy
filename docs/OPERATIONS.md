@@ -21,6 +21,8 @@
 
 ## 站点设置与托管 DNS
 
+平台管理员可在「系统设置」的「站点设置」下上传或移除 Logo 和浏览器标签页图标。Logo 允许 PNG、JPEG、WebP，单文件最大 1 MiB。图标另外支持 ICO，单文件最大 256 KiB。图片随站点设置进入 PostgreSQL 备份。
+
 平台管理员可在「系统设置 → 站点设置」修改管理台标题、副标题和附加版权信息。登录页和管理台使用「五六零人工智能」作为固定署名。
 
 在 API 运行环境设置 `DNS_MANAGED_ZONES`，指定每个工作空间可管理的 DNS 区域。工作空间 ID 显示在「系统设置」。下面的示例使用占位值。通过机密管理为 API 进程注入引用的 `DNS_*` 变量。Compose 安装可在 API 服务的覆盖文件中通过 `env_file` 注入引用的变量值。
@@ -32,6 +34,14 @@ DNS_MANAGED_ZONES='[{"id":"cf-sites","workspaceId":"00000000-0000-4000-8000-0000
 - Cloudflare DNS 令牌限于指定区域，授予区域读取和 DNS 读写。阿里云 RAM 凭证限于指定区域，授予 `alidns:DescribeDomainRecords` 与 `alidns:AddDomainRecord`。 [Cloudflare DNS API](https://developers.cloudflare.com/api/resources/dns/subresources/records/) · [阿里云添加 DNS 记录](https://www.alibabacloud.com/help/en/dns/api-alidns-2015-01-09-adddomainrecord)
 - 先发布站点，再在项目的「域名」中选择目标、输入域名、选择 DNS 区域并确认。Vercel 支持根域名和子域名。Cloudflare Pages 的外部 DNS 自动配置适用于子域名。Cloudflare Workers 自定义域名由同一 Cloudflare 账户的区域负责添加解析。 [Vercel 域名](https://vercel.com/docs/domains/set-up-custom-domain) · [Pages 域名](https://developers.cloudflare.com/pages/configuration/custom-domains/) · [Workers 域名](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/)
 - 已有一致的记录会复用，冲突会提示手动核对。Vercel 在 Cloudflare 的解析记录使用「仅 DNS」。写入未确认时可以用相同域名重新提交，平台会先读现有记录。最后点「验证域名」查看域名和 HTTPS 状态。默认地址无法验证时，生产发布可用已绑定且内容匹配的自定义域名完成验证。解绑托管域名后，如需移除 DNS 记录，请到权威 DNS 控制台管理。
+
+## GitHub 静态产物同步
+
+在项目详情先添加托管目标，再打开「GitHub」填写仓库所有者、仓库、分支或标签和包含 `index.html` 的静态目录。GitHub Pages 项目可填写 `gh-pages` 分支。需要构建的仓库可用 GitHub Actions 产出静态文件并提交到发布分支，发布平台只读取配置的静态目录。
+
+公开仓库可以留空令牌。私有仓库通过表单配置限定到该仓库的 fine-grained token，仓库权限选择 `Contents: Read-only`。令牌保存在服务端的加密配置中。服务端需要能够访问 `api.github.com` 和 `codeload.github.com`。公开仓库较多时也可配置只读令牌，避免多个轮询任务共用出口 IP 的匿名额度。 [GitHub REST API 速率限制](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api)
+
+「立即同步」按当前 Git 引用读取提交和产物，并在项目中生成版本及发布记录。开启自动同步后平台约每 5 分钟检查一次提交，未变化的版本会跳过。正式发布需在保存时输入项目标识确认。托管结果和 HTTPS 检查在发布记录查看。
 
 ## Docker Compose
 

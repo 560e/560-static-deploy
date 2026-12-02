@@ -171,6 +171,17 @@ export const vercel: HostingProvider = {
     return projects;
   },
 
+  async projectLimit(credentials) {
+    const api = client(credentials);
+    const team = await api<{ id?: string; billing?: { plan?: string } }>(`/v2/teams/${remoteSegment(credentials.accountId!)}`);
+    if (team.id !== credentials.accountId) return undefined;
+    switch (team.billing?.plan) {
+      case "hobby": return { limit: 200, source: "PLAN_REFERENCE" };
+      case "pro": case "enterprise": return { limit: null, source: "PLAN_REFERENCE" };
+      default: return undefined;
+    }
+  },
+
   async deploy(input) {
     const api = client(input.credentials);
     const name = projectName(input.name);

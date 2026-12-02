@@ -13,6 +13,16 @@ const notFound = () => json({ error: { code: "not_found" } }, 404);
 
 afterEach(() => vi.unstubAllGlobals());
 
+test.each([
+  ["hobby", 200], ["pro", null], ["enterprise", null], ["unknown", undefined],
+] as const)("maps the confirmed Vercel %s team plan to its documented project limit", async (plan, limit) => {
+  vi.stubGlobal("fetch", vi.fn(async (url: URL) => {
+    expect(url.pathname).toBe(`/v2/teams/${credentials.accountId}`);
+    return json({ id: credentials.accountId, billing: { plan } });
+  }));
+  expect(await vercel.projectLimit!(credentials)).toEqual(limit === undefined ? undefined : { limit, source: "PLAN_REFERENCE" });
+});
+
 test("Vercel deploys only a generated prebuilt static output and verifies the production alias", async () => {
   await withStaging(async root => {
     const source = join(root, "source");

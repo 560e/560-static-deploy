@@ -117,6 +117,7 @@ model Project {
   targets     DeploymentTarget[]
   batches     DeploymentBatch[]
   favorites   ProjectFavorite[]
+  githubSource GithubSource?
 
   @@unique([workspaceId, id])
   @@index([workspaceId, deletedAt, createdAt])
@@ -178,6 +179,7 @@ model ProjectVersion {
   message     String            @default("")
   createdAt   DateTime          @default(now()) @db.Timestamptz
   deletedAt   DateTime?         @db.Timestamptz
+  githubSourceKey String?       @unique
   batches     DeploymentBatch[]
 
   @@unique([projectId, number])
@@ -185,6 +187,38 @@ model ProjectVersion {
   @@unique([workspaceId, projectId, id])
   @@index([workspaceId, projectId, deletedAt])
   @@map("project_versions")
+}
+model GithubSource {
+  id             String          @id @default(uuid()) @db.Uuid
+  workspaceId    String          @db.Uuid
+  projectId      String          @db.Uuid
+  project        Project         @relation(fields: [workspaceId, projectId], references: [workspaceId, id])
+  configuredBy   String          @db.Uuid
+  authorizedTokenId String?      @db.Uuid
+  owner          String
+  repository     String
+  ref            String
+  directory      String
+  token          Json?
+  targetIds      String[]        @db.Uuid
+  mode           DeploymentMode
+  autoSync       Boolean         @default(false)
+  lastStatus     String          @default("NOT_RUN")
+  lastErrorCode  String?
+  lastCommitSha  String?
+  lastReleaseKey String?
+  lastVersionId  String?         @db.Uuid
+  lastBatchId    String?         @db.Uuid
+  lastSyncAt     DateTime?       @db.Timestamptz
+  nextSyncAt     DateTime?       @db.Timestamptz
+  leaseToken     String?         @db.Uuid
+  leaseUntil     DateTime?       @db.Timestamptz
+  createdAt      DateTime        @default(now()) @db.Timestamptz
+  updatedAt      DateTime        @updatedAt @db.Timestamptz
+
+  @@unique([workspaceId, projectId])
+  @@index([autoSync, nextSyncAt, leaseUntil])
+  @@map("github_sources")
 }
 model ProviderAccount {
   id              String                 @id @default(uuid()) @db.Uuid
