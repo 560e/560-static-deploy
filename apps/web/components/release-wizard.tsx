@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { ArrowLeft, ArrowRight, Check, CheckCircle2, Folder, Globe2, Rocket, UploadCloud } from "lucide-react";
 import { type FormEvent, useCallback, useRef, useState } from "react";
 import { api, createVersion, errorText, items, uploadAsset, type UploadCheckpoint, useResource } from "../lib/api";
-import { canWrite, providerNames, type Account, type Batch, type Project, type Provider, type Routing, type Target, type Version, type Workspace } from "../lib/models";
+import { canWrite, formatBytes, providerNames, type Account, type Batch, type Project, type Provider, type Routing, type Target, type Version, type Workspace } from "../lib/models";
 import { ProviderRecommendations } from "./provider-recommendations";
 import { Empty, Field, Go, Header, Loading, Problem, ProviderMark, SectionHead, Status, UploadPicker } from "./ui";
 
@@ -18,6 +18,9 @@ const steps = [
   { title: "构建产物", detail: "上传文件或选择版本", icon: UploadCloud },
   { title: "托管目标", detail: "选择账户并发布", icon: Globe2 }
 ];
+
+const routingNames: Record<Routing, string> = { STATIC: "静态文件", SPA: "单页应用（SPA）" };
+const releaseModes = { PRODUCTION: "正式发布", PREVIEW: "预览发布" };
 
 export function ReleaseWizard({ workspace, projectId, versionId }: { workspace: Workspace; projectId?: string; versionId?: string }) {
   const router = useRouter();
@@ -115,59 +118,101 @@ export function ReleaseWizard({ workspace, projectId, versionId }: { workspace: 
   if (data?.project?.archivedAt) return <section className="panel"><Empty title="项目已归档" description="恢复项目后可继续发布。" action={<Go href={"/projects/" + data.project.id}>查看项目</Go>} icon={Folder} /></section>;
   const showVersion = existing && Boolean(available.data?.length);
   const invalidNext = step === 1 && (!file && !version || Boolean(version && !available.data?.some(value => value.id === version)));
+  const currentProject = progress.current.project ?? existing;
+  const currentVersion = progress.current.version ?? available.data?.find(value => value.id === version);
+  const releaseRouting = currentVersion?.routing ?? currentVersion?.routingMode ?? currentProject?.routing ?? routing;
+  const projectName = currentProject?.name || (choice === "new" && name.trim()) || "待填写";
+  const projectSlug = currentProject?.slug || (choice === "new" && slug.trim());
+  const artifactName = currentVersion?.artifact?.originalName ?? currentVersion?.artifact?.filename ?? currentVersion?.filename ?? file?.name;
+  const selectedAccounts = modeAccounts.filter(account => selected.includes(account.id));
   return <>
-    <Header title="新建发布" description={existing ? "发布「" + existing.name + "」的静态产物。" : "创建项目、上传静态产物并选择托管目标。"} eyebrow={<Link className="back-link" href={projectId ? "/projects/" + projectId : "/deployments"}><ArrowLeft size={15} />返回{projectId ? "项目" : "发布记录"}</Link>} />
+    <Header title="新建发布" eyebrow={<Link className="back-link" href={projectId ? "/projects/" + projectId : "/deployments"}><ArrowLeft size={15} />返回{projectId ? "项目" : "发布记录"}</Link>} />
     <Problem message={error} retry={reload} />
-    {loading && !data ? <Loading /> : data && <div className="wizard">
-      <ol className="wizard-steps" aria-label="发布步骤">{steps.map(({ title, detail, icon: Icon }, index) => <li className={(index === step ? "current " : "") + (index < step ? "complete" : "")} key={title} aria-current={index === step ? "step" : undefined}><span>{index < step ? <Check size={19} /> : <Icon size={20} />}</span><div><strong>{title}</strong><small>{detail}</small></div>{index !== steps.length - 1 && <i />}</li>)}</ol>
-      <form className="panel wizard-form" onSubmit={publish}>
-        <SectionHead title={steps[step].title} />
-        <div className="wizard-body">
-          {step === 0 && <div className="stack">
-            {data.projects.length > 0 && <Field label="发布项目"><select value={choice} onChange={event => pickProject(event.target.value)} disabled={Boolean(progress.current.project)}><option value="new">创建新项目</option>{data.projects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}</select></Field>}
-            {choice === "new" ? <>
-              <div className="form-columns"><Field label="项目名称"><input required value={name} onChange={event => {
-                setName(event.target.value);
-                if (!slugEdited) setSlug(event.target.value.toLowerCase().trim().replace(/[^a-z0-9]+/g, "-").replace(/^[-]+|[-]+$/g, ""));
-              }} placeholder="例如 产品文档" maxLength={100} disabled={Boolean(progress.current.project)} /></Field>
-              <Field label="项目标识" help="使用小写字母或数字开头、结尾，可包含连字符。"><input required maxLength={49} value={slug} pattern={String.raw`[a-z0-9](?:[a-z0-9\-]{0,47}[a-z0-9])?`} onChange={event => { setSlug(event.target.value); setSlugEdited(true); }} placeholder="product-docs" disabled={Boolean(progress.current.project)} /></Field></div>
-              <Field label="项目说明"><textarea rows={3} maxLength={1000} value={description} onChange={event => setDescription(event.target.value)} placeholder="简要描述这个站点（选填）" disabled={Boolean(progress.current.project)} /></Field>
-              <Field label="路由模式"><select value={routing} onChange={event => setRouting(event.target.value as Routing)} disabled={Boolean(progress.current.project)}><option value="STATIC">静态文件</option><option value="SPA">单页应用（SPA）</option></select></Field>
-            </> : <div className="notice"><Folder size={18} />{existing?.name} · {existing?.slug}</div>}
-          </div>}
-          {step === 1 && <div className="stack">
-            <Problem message={available.error} retry={available.reload} />
-            {showVersion && <Field label="选择发布版本"><select value={version} onChange={event => { setVersion(event.target.value); pickFile(null); }} disabled={Boolean(progress.current.version)}>
-              <option value="">上传新版本</option>{available.data?.map(item => <option key={item.id} value={item.id}>v{item.number}{item.message ? " · " + item.message : ""}</option>)}
-            </select></Field>}
-            {!version && <><UploadPicker file={file} onChange={pickFile} disabled={Boolean(progress.current.version)} /><Field label="版本说明"><input value={message} onChange={event => setMessage(event.target.value)} maxLength={500} placeholder="说明本次更新（选填）" disabled={Boolean(progress.current.version)} /></Field></>}
-            {version && available.loading && <Loading label="正在加载版本" />}
-          </div>}
-          {step === 2 && <>
-            <Field label="发布模式" help={mode === "PREVIEW" ? "预览使用单独的访问地址。部分平台要求目标已完成首次正式发布。" : "每个目标分别验证正式地址和 HTTPS。"}>
-              <select value={mode} disabled={Boolean(busy) || frozen} onChange={event => {
-                setMode(event.target.value === "PREVIEW" ? "PREVIEW" : "PRODUCTION"); setSelected([]); setFailure("");
-              }}><option value="PRODUCTION">正式发布</option><option value="PREVIEW">预览发布</option></select>
-            </Field>
-            {mode === "PREVIEW" && <Problem message={knownTargets.error} retry={knownTargets.reload} />}
-            {version && modeAccounts.length > 0 && <ProviderRecommendations key={version + ":" + mode} workspaceId={id} versionId={version}
-              accounts={modeAccounts} mode={mode} disabled={Boolean(busy) || frozen}
-              choose={accountId => setSelected(previous => [...new Set([...previous, accountId])])} />}
-            {modeAccounts.length ? <div className="check-list">{modeAccounts.map(account => <label className={"check-card" + (selected.includes(account.id) ? " checked" : "")} key={account.id}>
-              <input aria-label={account.name} type="checkbox" checked={selected.includes(account.id)} onChange={event => setSelected(previous => event.target.checked ? [...previous, account.id] : previous.filter(value => value !== account.id))} disabled={Boolean(busy) || frozen} />
-              <ProviderMark provider={account.provider} /><span><strong>{account.name}</strong><small>{providerNames[account.provider] ?? account.provider}</small></span><Status value={account.connection ?? account.status} />
-            </label>)}</div> : mode === "PREVIEW" && knownTargets.loading ? <Loading label="正在加载可用预览目标" /> :
-              <Empty title={mode === "PREVIEW" ? "暂无可用预览目标" : "暂无托管账户"} action={<Go href="/accounts">管理托管账户</Go>} icon={Globe2} />}
-          </>}
-          <Problem message={failure} />
-          {busy && <Loading label={busy} />}
-        </div>
-        <div className="wizard-actions">
-          {step > (projectId ? 1 : 0) ? <button className="button secondary" type="button" disabled={Boolean(busy) || frozen} onClick={() => { setStep(step - 1); setFailure(""); }}><ArrowLeft size={16} />上一步</button> : <Go href={projectId ? "/projects/" + projectId : "/deployments"} kind="ghost">取消</Go>}
-          <button className="button primary" disabled={Boolean(busy) || invalidNext || (step === 2 && !selected.length)}>{step === 2 ? <><Rocket size={16} />{frozen ? "重试提交" : "提交发布"}</> : <>下一步<ArrowRight size={16} /></>}</button>
-        </div>
-      </form>
-      <div className="wizard-foot"><CheckCircle2 size={16} />发布完成后，可在发布记录中查看远程部署编号和 HTTPS 验证结果。</div>
+    {loading && !data ? <Loading /> : data && <div className="page-columns release-wizard">
+      <div className="page-column">
+        <ol className="wizard-steps" aria-label="发布步骤">{steps.map(({ title, detail, icon: Icon }, index) => <li className={(index === step ? "current " : "") + (index < step ? "complete" : "")} key={title} aria-current={index === step ? "step" : undefined}><span>{index < step ? <Check size={19} /> : <Icon size={20} />}</span><div><strong>{title}</strong><small>{detail}</small></div>{index !== steps.length - 1 && <i />}</li>)}</ol>
+        <form className="panel wizard-form" onSubmit={publish}>
+          <SectionHead title={steps[step].title} />
+          <div className="wizard-body">
+            {step === 0 && <>
+              {data.projects.length > 0 && <Field label="发布项目"><select value={choice} onChange={event => pickProject(event.target.value)} disabled={Boolean(progress.current.project)}><option value="new">创建新项目</option>{data.projects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}</select></Field>}
+              {choice === "new" ? <>
+                <fieldset className="field-group">
+                  <legend>基本资料</legend>
+                  <div className="field-group-body">
+                    <div className="form-columns">
+                      <Field label="项目名称"><input required value={name} onChange={event => {
+                        setName(event.target.value);
+                        if (!slugEdited) setSlug(event.target.value.toLowerCase().trim().replace(/[^a-z0-9]+/g, "-").replace(/^[-]+|[-]+$/g, ""));
+                      }} placeholder="例如 产品文档" maxLength={100} disabled={Boolean(progress.current.project)} /></Field>
+                      <Field label="项目标识" help="使用小写字母或数字开头、结尾，可包含连字符。"><input required maxLength={49} value={slug} pattern={String.raw`[a-z0-9](?:[a-z0-9\-]{0,47}[a-z0-9])?`} onChange={event => { setSlug(event.target.value); setSlugEdited(true); }} placeholder="product-docs" disabled={Boolean(progress.current.project)} /></Field>
+                    </div>
+                    <Field label="项目说明"><textarea rows={3} maxLength={1000} value={description} onChange={event => setDescription(event.target.value)} placeholder="简要描述这个站点（选填）" disabled={Boolean(progress.current.project)} /></Field>
+                  </div>
+                </fieldset>
+                <fieldset className="field-group">
+                  <legend>站点访问</legend>
+                  <div className="field-group-body"><Field label="路由模式"><select value={routing} onChange={event => setRouting(event.target.value as Routing)} disabled={Boolean(progress.current.project)}>{Object.entries(routingNames).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></Field></div>
+                </fieldset>
+              </> : <div className="notice"><Folder size={18} />{existing?.name} · {existing?.slug}</div>}
+            </>}
+            {step === 1 && <>
+              <Problem message={available.error} retry={available.reload} />
+              {showVersion && <Field label="选择发布版本"><select value={version} onChange={event => { setVersion(event.target.value); pickFile(null); }} disabled={Boolean(progress.current.version)}>
+                <option value="">上传新版本</option>{available.data?.map(item => <option key={item.id} value={item.id}>v{item.number}{item.message ? " · " + item.message : ""}</option>)}
+              </select></Field>}
+              {!version && <fieldset className="field-group">
+                <legend>上传产物</legend>
+                <div className="field-group-body">
+                  <UploadPicker file={file} onChange={pickFile} disabled={Boolean(progress.current.version)} />
+                  <Field label="版本说明"><input value={message} onChange={event => setMessage(event.target.value)} maxLength={500} placeholder="说明本次更新（选填）" disabled={Boolean(progress.current.version)} /></Field>
+                </div>
+              </fieldset>}
+              {version && available.loading && <Loading label="正在加载版本" />}
+            </>}
+            {step === 2 && <>
+              <Field label="发布模式" help={mode === "PREVIEW" ? "预览使用单独的访问地址。部分平台要求目标已完成首次正式发布。" : "每个目标分别验证正式地址和 HTTPS。"}>
+                <select value={mode} disabled={Boolean(busy) || frozen} onChange={event => {
+                  setMode(event.target.value === "PREVIEW" ? "PREVIEW" : "PRODUCTION"); setSelected([]); setFailure("");
+                }}>{Object.entries(releaseModes).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select>
+              </Field>
+              {mode === "PREVIEW" && <Problem message={knownTargets.error} retry={knownTargets.reload} />}
+              <fieldset className="field-group" disabled={Boolean(busy) || frozen}>
+                <legend>选择托管账户</legend>
+                <div className="field-group-body">
+                  {modeAccounts.length ? <div className="check-list">{modeAccounts.map(account => <label className={"check-card" + (selected.includes(account.id) ? " checked" : "")} key={account.id}>
+                    <input aria-label={account.name} type="checkbox" checked={selected.includes(account.id)} onChange={event => setSelected(previous => event.target.checked ? [...previous, account.id] : previous.filter(value => value !== account.id))} />
+                    <ProviderMark provider={account.provider} /><span><strong>{account.name}</strong><small>{providerNames[account.provider] ?? account.provider}</small></span><Status value={account.connection ?? account.status} />
+                  </label>)}</div> : mode === "PREVIEW" && knownTargets.loading ? <Loading label="正在加载可用预览目标" /> :
+                    <Empty title={mode === "PREVIEW" ? "暂无可用预览目标" : "暂无托管账户"} action={<Go href="/accounts">管理托管账户</Go>} icon={Globe2} />}
+                </div>
+              </fieldset>
+              {version && modeAccounts.length > 0 && <ProviderRecommendations key={version + ":" + mode} workspaceId={id} versionId={version}
+                accounts={modeAccounts} mode={mode} disabled={Boolean(busy) || frozen}
+                choose={accountId => setSelected(previous => [...new Set([...previous, accountId])])} />}
+            </>}
+            <Problem message={failure} />
+            {busy && <Loading label={busy} />}
+          </div>
+          <div className="wizard-actions">
+            {step > (projectId ? 1 : 0) ? <button className="button secondary" type="button" disabled={Boolean(busy) || frozen} onClick={() => { setStep(step - 1); setFailure(""); }}><ArrowLeft size={16} />上一步</button> : <Go href={projectId ? "/projects/" + projectId : "/deployments"} kind="ghost">取消</Go>}
+            <button type="submit" className="button primary" disabled={Boolean(busy) || invalidNext || (step === 2 && !selected.length)}>{step === 2 ? <><Rocket size={16} />{frozen ? "重试提交" : "提交发布"}</> : <>下一步<ArrowRight size={16} /></>}</button>
+          </div>
+        </form>
+      </div>
+      <aside className="panel form-panel release-wizard-summary" aria-labelledby="release-wizard-summary">
+        <h2 id="release-wizard-summary">发布概览</h2>
+        <dl className="release-facts">
+          <div><dt><Folder size={16} />项目</dt><dd>{projectName}{projectSlug && <small><code>{projectSlug}</code> · {routingNames[releaseRouting]}</small>}</dd></div>
+          <div><dt><UploadCloud size={16} />产物</dt><dd>{currentVersion ? "v" + currentVersion.number : artifactName ?? (version && available.loading ? "正在加载版本…" : "待选择")}
+            {currentVersion && artifactName ? <small>{artifactName}</small> : !currentVersion && file ? <small>{formatBytes(file.size)} · 新版本</small> : null}</dd></div>
+          <div><dt><Rocket size={16} />模式</dt><dd>{releaseModes[mode]}</dd></div>
+          <div><dt><Globe2 size={16} />托管目标</dt><dd aria-live="polite">{selectedAccounts.length ? <>
+            {selectedAccounts.length} 个目标<ul className="release-selected-accounts">{selectedAccounts.map(account => <li key={account.id}>{account.name}</li>)}</ul>
+          </> : "待选择"}</dd></div>
+        </dl>
+        <p className="wizard-foot section-divider"><CheckCircle2 size={16} />各托管目标的 HTTPS 验证结果可在发布记录中查看。</p>
+      </aside>
     </div>}
   </>;
 }

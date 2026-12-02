@@ -4,8 +4,8 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Cloud, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { api, errorText, items } from "../lib/api";
-import { canAdmin, formatDate, type ProviderId, type Workspace } from "../lib/models";
-import { Empty, Loading, Problem, ProviderLabel, SectionHead, Status, TextLink } from "./ui";
+import { canAdmin, formatDate, providerNames, type ProviderId, type Workspace } from "../lib/models";
+import { Empty, Loading, Problem, ProviderMark, SectionHead, Status, TextLink } from "./ui";
 
 const limitSources = { PROVIDER_API: "托管方接口", ADMIN_CONFIG: "管理员配置", PLAN_REFERENCE: "套餐参考" };
 const usageMaxAge = 15 * 60 * 1000;
@@ -47,16 +47,16 @@ function AccountUsageCard({ account, refresh, status }: {
   const shared = account.scope === "WORKSPACE";
   return <article className="provider-usage-card" aria-labelledby={nameId}>
     <header className="provider-usage-card-head">
-      <div><h3 id={nameId}>{account.name}</h3><ProviderLabel provider={account.provider} /></div>
+      <div className="provider-usage-identity"><ProviderMark provider={account.provider} /><div><h3 id={nameId}>{account.name}</h3><small>{providerNames[account.provider]}</small></div></div>
       <Status value={account.enabled ? account.connection : "DISABLED"} />
     </header>
     <dl className="provider-usage-metrics">
-      <div><dt>工作空间已发布</dt><dd>{count(account.published)}</dd></div>
+      <div className="provider-usage-primary"><dt>工作空间已发布</dt><dd>{count(account.published)}</dd></div>
       {!shared && <>
+        <div><dt>剩余名额</dt><dd>{account.isUnlimited ? "无限制" : count(account.remaining)}</dd></div>
         <div><dt>托管方可见项目</dt><dd>{count(account.remoteUsed)}</dd></div>
         <div><dt>项目上限</dt><dd><span>{account.isUnlimited ? "无限制" : count(account.limit)}</span>
           {account.limitSource && <small>{limitSources[account.limitSource]}</small>}</dd></div>
-        <div><dt>剩余名额</dt><dd>{account.isUnlimited ? "无限制" : count(account.remaining)}</dd></div>
       </>}
     </dl>
     <footer className="provider-usage-card-foot">

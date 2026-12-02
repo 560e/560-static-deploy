@@ -41,6 +41,67 @@ for (const width of [1440, 390]) {
   });
 }
 
+test('platform task filters change the recent list while preserving global totals', async ({ page }) => {
+  await login(page, true);
+  await page.route('**/api/v1/platform/users?*', route => route.fulfill({ json: { items: [], nextCursor: null } }));
+  const createdAt = '2026-12-02T12:00:00.000Z';
+  await page.route('**/api/v1/platform/tasks', route => route.fulfill({ json: {
+    counts: [{ status: 'SUCCESS', count: 20 }, { status: 'FAILED', count: 3 }],
+    recent: [
+      { id: 'success', provider: 'cloudflare-pages', status: 'SUCCESS', createdAt,
+        project: { name: '已完成的网站', workspace: { name: '验收空间' } } },
+      { id: 'failed', provider: 'cloudflare-workers', status: 'FAILED', createdAt,
+        project: { name: '待检查的网站', workspace: { name: '验收空间' } } },
+    ],
+  } }));
+  await page.goto('/platform');
+  const stats = page.getByRole('region', { name: '全部任务统计' });
+  await expect(stats.getByText('23', { exact: true })).toBeVisible({ timeout: 4000 });
+
+  const recent = page.getByRole('region', { name: '平台任务监控' });
+  const filter = recent.getByLabel('筛选近期任务状态');
+  await expect(recent.getByText('已完成的网站', { exact: true })).toBeVisible();
+  await filter.selectOption('FAILED');
+  await expect(recent.getByText('待检查的网站', { exact: true })).toBeVisible();
+  await expect(recent.getByText('已完成的网站', { exact: true })).toHaveCount(0);
+  await expect(stats.getByText('23', { exact: true })).toBeVisible();
+  await filter.selectOption('');
+  await expect(recent.getByText('已完成的网站', { exact: true })).toBeVisible();
+});
+
+test('a refreshed user status requires a new platform confirmation', async ({ page }) => {
+  await login(page, true);
+  const user = { id: 'status-user', name: '演示用户', email: 'status@deploy.test',
+    active: true, globalAdmin: false, _count: { memberships: 1 } };
+  await page.route('**/api/v1/platform/tasks', route => route.fulfill({ json: { counts: [], recent: [] } }));
+  await page.route('**/api/v1/platform/users?*', route => route.fulfill({ json: { items: [user], nextCursor: null } }));
+  let patched: { active: boolean; confirmEmail: string } | undefined;
+  await page.route('**/api/v1/platform/users/' + user.id, async route => {
+    patched = route.request().postDataJSON();
+    if (patched) user.active = patched.active;
+    await route.fulfill({ json: user });
+  });
+  await page.goto('/platform');
+  const users = page.getByRole('region', { name: '平台用户管理' });
+  await users.getByRole('button', { name: '停用', exact: true }).click();
+  await users.getByLabel('确认停用用户').fill(user.email);
+  await expect(users.getByRole('button', { name: '确认停用' })).toBeEnabled();
+
+  await page.evaluate(() => window.dispatchEvent(new Event('offline')));
+  user.active = false;
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await expect(users.getByText('已禁用', { exact: true })).toBeVisible();
+  await expect(users.getByRole('alert')).toContainText('用户信息已更新');
+  await expect(users.getByRole('button', { name: '确认启用' })).toHaveCount(0);
+  expect(patched).toBeUndefined();
+
+  await users.getByRole('button', { name: '启用', exact: true }).click();
+  await users.getByLabel('确认启用用户').fill(user.email);
+  await users.getByRole('button', { name: '确认启用' }).click();
+  await expect(users.getByText('已启用', { exact: true })).toBeVisible();
+  expect(patched).toEqual({ active: true, confirmEmail: user.email });
+});
+
 test('a workspace admin can retry loading, create and disable a webhook without retaining its secret', async ({ page }) => {
   await login(page);
   await page.route('**/api/v1/api-tokens', route => route.fulfill({ json: { items: [] } }));

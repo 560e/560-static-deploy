@@ -3,15 +3,15 @@
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Activity, Archive, ArrowLeft, ArrowRight, ArrowUpRight, Boxes, CheckCircle2, ChevronRight, Cloud, Download, Folder, Globe2, HardDrive, Layers3, LayoutGrid, List, Plus, Rocket, Search, Trash2, X } from "lucide-react";
-import { type FormEvent, useCallback, useState } from "react";
+import { Activity, Archive, ArrowLeft, ArrowRight, Boxes, CheckCircle2, ChevronRight, Cloud, Download, Flag, Folder, Globe2, HardDrive, Layers3, LayoutGrid, List, Plus, Rocket, Search, Trash2, X } from "lucide-react";
+import { type FormEvent, useCallback, useId, useState } from "react";
 import { api, downloadVersion, errorText, items, useResource } from "../lib/api";
-import { canAdmin, canWrite, defaultProjectType, formatBytes, formatDate, webUrl, type Deployment, type Domain, type Project, type Stats, type Target, type Version, type Workspace } from "../lib/models";
+import { canAdmin, canWrite, defaultProjectType, formatBytes, formatDate, providerNames, webUrl, type Deployment, type Domain, type Project, type Stats, type Target, type Version, type Workspace } from "../lib/models";
 import { DeploymentTable } from "./deployments";
 import { GitHubSource } from "./github-source";
 import { ProjectMigration } from "./project-migration";
 import { ProviderUsage } from "./provider-usage";
-import { Empty, External, Field, Go, Header, Loading, NewRelease, Problem, ProviderLabel, SectionHead, Status, TextLink } from "./ui";
+import { Empty, External, Field, Go, Header, Loading, NewRelease, Problem, ProviderLabel, ProviderMark, SectionHead, Status, TextLink } from "./ui";
 
 const ReleaseTrend = dynamic(() => import("./release-trend"), { ssr: false, loading: () => <div className="chart"><Loading /></div> });
 
@@ -36,46 +36,47 @@ export function Dashboard({ workspace }: { workspace: Workspace }) {
   const projects = result.data?.projects;
   const writable = canWrite(workspace);
   const statCards = [
-    { name: "静态项目", value: stats?.projects ?? projects?.length, icon: Boxes, color: "blue", link: "/projects", description: "项目与版本管理" },
-    { name: "已上线项目", value: stats?.online ?? projects?.filter(project => project.targets?.some(target => target.currentVersionId && target.url)).length, icon: Globe2, color: "green", link: "/projects", description: "已验证的公开站点" },
-    { name: "已连接账户", value: stats?.connectedAccounts, icon: Cloud, color: "purple", link: "/accounts", description: "通过连接验证的账户" },
-    { name: "发布次数", value: stats?.deployments ?? recent?.length, icon: Rocket, color: "amber", link: "/deployments", description: "工作空间发布任务" }
+    { name: "静态项目", value: stats?.projects ?? projects?.length, icon: Boxes, color: "blue", link: "/projects" },
+    { name: "已上线项目", value: stats?.online ?? projects?.filter(project => project.targets?.some(target => target.currentVersionId && target.url)).length, icon: Globe2, color: "green", link: "/projects" },
+    { name: "已连接账户", value: stats?.connectedAccounts, icon: Cloud, color: "purple", link: "/accounts" },
+    { name: "发布次数", value: stats?.deployments ?? recent?.length, icon: Rocket, color: "amber", link: "/deployments" }
   ];
-  return <>
-    <Header title="工作台概览" description="查看工作空间中的静态项目与发布活动。" />
-    {writable && <section className="welcome">
-      <div className="welcome-content">
-        <h2>发布静态站点</h2>
-        <p>上传 HTML、ZIP 或静态目录，发布后自动验证 HTTPS。</p>
-        <Link href="/deployments/new" className="button primary welcome-button">开始发布<ArrowRight size={16} /></Link>
-      </div>
-      <div className="deployment-artwork welcome-art" aria-hidden="true" />
-    </section>}
+  return <div className="page-column project-dashboard">
+    <Header title="工作台概览" description="查看工作空间中的静态项目与发布活动。" actions={writable && <Go href="/deployments/new" kind="primary">开始发布<ArrowRight size={16} /></Go>} />
     <Problem message={result.error ?? result.data?.failure} retry={result.reload} />
-    <div className="stats-grid">{statCards.map(({ name, value, icon: Icon, color, link, description }) => <Link href={link} className="stat-card panel" key={name}>
-      <div className="stat-top"><span className={"stat-icon " + color}><Icon size={19} strokeWidth={1.8} /></span><ArrowUpRight size={15} /></div>
-      <span className="stat-name">{name}</span><strong>{value?.toLocaleString("zh-CN") ?? "—"}</strong><small>{description}</small>
-    </Link>)}</div>
-    <div className="dashboard-columns">
-      <section className="panel dash-panel"><SectionHead title="发布趋势" description="近 7 天的发布任务" action={<span className="chart-legend"><i />已验证<i />其他发布</span>} />
-        {recent ? <ReleaseTrend data={recent} /> : result.loading ? <Loading /> : <Empty title="发布趋势暂不可用" icon={Activity} />}
-      </section>
-      <section className="panel dash-panel"><SectionHead title="项目速览" action={<TextLink href="/projects">全部项目</TextLink>} />
-        {projects?.length ? <div className="compact-list">{projects.slice(0, 4).map(project => <Link key={project.id} href={"/projects/" + project.id}><span className="item-icon"><Folder size={18} /></span><span><strong>{project.name}</strong><small>{project.slug}</small></span><ChevronRight size={16} /></Link>)}</div> :
-          result.loading ? <Loading /> : <Empty title={projects ? "暂无项目" : "项目列表暂不可用"} description={projects && "创建发布后，项目会显示在这里。"} icon={Folder} />}
-      </section>
+    <ul className="panel dashboard-summary" aria-label="工作空间统计" role="list">
+      {statCards.map(({ name, value, icon: Icon, color, link }) => <li key={name}><Link href={link} className="dashboard-stat">
+        <span className={"stat-icon " + color}><Icon size={18} strokeWidth={1.8} /></span>
+        <span><span className="stat-name">{name}</span><strong>{value?.toLocaleString("zh-CN") ?? "—"}</strong></span>
+        <ChevronRight size={15} aria-hidden="true" />
+      </Link></li>)}
+    </ul>
+    <div className="page-columns">
+      <div className="page-column">
+        <section className="panel dash-panel dashboard-trend"><SectionHead title="发布趋势" description="近 7 天的发布任务" action={<span className="chart-legend"><i />已验证<i />其他发布</span>} />
+          {recent ? <ReleaseTrend data={recent} /> : result.loading ? <Loading /> : <Empty title="发布趋势暂不可用" icon={Activity} />}
+        </section>
+        <section className="panel dash-panel dashboard-recent"><SectionHead title="近期发布" action={<TextLink href="/deployments">查看发布记录</TextLink>} />
+          {recent?.length ? <DeploymentTable deployments={recent.slice(0, 5)} projects={projects} /> : result.loading ? <Loading /> : <Empty title={recent ? "暂无发布记录" : "发布记录暂不可用"} icon={Activity} />}
+        </section>
+      </div>
+      <div className="page-column">
+        <section className="panel dash-panel dashboard-projects"><SectionHead title="项目速览" action={<TextLink href="/projects">全部项目</TextLink>} />
+          {projects?.length ? <div className="compact-list">{projects.slice(0, 4).map(project => <Link key={project.id} href={"/projects/" + project.id}><span className="item-icon"><Folder size={18} /></span><span><strong>{project.name}</strong><small>{project.slug}</small></span><ChevronRight size={16} /></Link>)}</div> :
+            result.loading ? <Loading /> : <Empty title={projects ? "暂无项目" : "项目列表暂不可用"} description={projects && "创建发布后，项目会显示在这里。"} icon={Folder} />}
+        </section>
+        <ProviderUsage key={workspace.id} workspace={workspace} />
+      </div>
     </div>
-    <ProviderUsage key={workspace.id} workspace={workspace} />
-    <section className="panel dash-panel"><SectionHead title="近期发布" action={<TextLink href="/deployments">查看发布记录</TextLink>} />
-      {recent?.length ? <DeploymentTable deployments={recent.slice(0, 5)} projects={projects} /> : result.loading ? <Loading /> : <Empty title={recent ? "暂无发布记录" : "发布记录暂不可用"} icon={Activity} />}
-    </section>
-  </>;
+  </div>;
 }
 
-function ProjectCover({ source }: { source?: string | null }) {
+function ProjectCover({ source, placeholder = false }: { source?: string | null; placeholder?: boolean }) {
   const [unavailable, setUnavailable] = useState("");
   const url = webUrl(source);
-  if (!url?.startsWith("https://") || unavailable === url) return null;
+  if (!url?.startsWith("https://") || unavailable === url) {
+    return placeholder ? <div className="project-cover project-cover-placeholder" aria-hidden="true"><Folder size={28} strokeWidth={1.6} /></div> : null;
+  }
   return <img className="project-cover" src={url} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer"
     onError={() => setUnavailable(url)} />;
 }
@@ -92,9 +93,10 @@ export function Projects({ workspace }: { workspace: Workspace }) {
       .join(" ").toLocaleLowerCase().includes(query.trim().toLocaleLowerCase());
     return scope && search;
   });
-  return <>
-    <Header title="项目" description="浏览静态项目、版本和发布目标。" actions={canWrite(workspace) && <NewRelease />} />
-    <div className="toolbar"><label className="search"><Search size={17} /><input type="search" aria-label="搜索项目" placeholder="搜索项目名称或标识" value={query} onChange={event => setQuery(event.target.value)} /></label>
+  return <div className="page-column project-catalog">
+    <Header title="项目" actions={canWrite(workspace) && <NewRelease />} />
+    <div className="panel toolbar project-catalog-toolbar">
+      <label className="search"><Search size={17} /><input type="search" aria-label="搜索项目" placeholder="搜索项目名称或标识" value={query} onChange={event => setQuery(event.target.value)} /></label>
       <select className="select-control" aria-label="项目状态" value={filter} onChange={event => setFilter(event.target.value)}><option value="active">当前项目</option><option value="archived">已归档</option><option value="all">全部项目</option></select>
       <div className="project-view-options" role="group" aria-label="项目显示方式">
         <button type="button" className="button secondary compact" aria-pressed={view === "cards"} onClick={() => setView("cards")}><LayoutGrid size={15} />卡片视图</button>
@@ -102,13 +104,18 @@ export function Projects({ workspace }: { workspace: Workspace }) {
       </div>
     </div>
     <Problem message={error} retry={reload} />
-    {projects?.length ? <ul className={view === "cards" ? "project-grid" : "project-list"} aria-label={view === "cards" ? "项目卡片" : "项目列表"} role="list">{projects.map(project => <li key={project.id}><Link className="panel project-card" href={"/projects/" + project.id}>
-      {view === "cards" && <ProjectCover source={project.coverUrl} />}
-      <div className="project-card-top"><span className="item-icon"><Folder size={21} /></span>{project.archivedAt && <Status value="ARCHIVED" />}<ArrowUpRight size={17} /></div>
-      <div className="project-card-title"><h2>{project.name}</h2><code>{project.slug}</code></div>{project.description && <p>{project.description}</p>}
-      <div className="project-card-foot"><span>{project.projectType ?? defaultProjectType}</span><span>{project.routing === "SPA" ? "SPA 路由" : "静态路由"}</span><time>{formatDate(project.updatedAt ?? project.createdAt)}</time></div>
-    </Link></li>)}</ul> : loading ? <Loading /> : data && <section className="panel"><Empty title={query || filter !== "active" ? "没有匹配的项目" : "暂无项目"} description={query ? "调整搜索词或项目状态后重试。" : undefined} action={!query && filter === "active" && canWrite(workspace) && <NewRelease />} icon={Folder} /></section>}
-  </>;
+    {projects?.length ? <ul className={view === "cards" ? "project-grid" : "panel project-list"} aria-label={view === "cards" ? "项目卡片" : "项目列表"} role="list">{projects.map(project => <li key={project.id}>
+      <Link className={view === "cards" ? "panel project-catalog-card" : "project-catalog-row"} href={"/projects/" + project.id}>
+        {view === "cards" ? <ProjectCover source={project.coverUrl} placeholder /> : <span className="item-icon"><Folder size={19} /></span>}
+        <div className="project-catalog-identity"><h2>{project.name}</h2><code>{project.slug}</code>{project.description && <p>{project.description}</p>}</div>
+        <div className="project-catalog-meta">
+          <span>{project.projectType ?? defaultProjectType}<span aria-hidden="true"> · </span>{project.routing === "SPA" ? "SPA 路由" : "静态路由"}</span>
+          {(project.updatedAt ?? project.createdAt) && <time dateTime={project.updatedAt ?? project.createdAt}>{formatDate(project.updatedAt ?? project.createdAt)}</time>}
+        </div>
+        <div className="project-catalog-state">{project.archivedAt && <Status value="ARCHIVED" />}<ChevronRight size={17} aria-hidden="true" /></div>
+      </Link>
+    </li>)}</ul> : loading ? <Loading /> : data && <section className="panel"><Empty title={query || filter !== "active" ? "没有匹配的项目" : "暂无项目"} description={query ? "调整搜索词或项目状态后重试。" : undefined} action={!query && filter === "active" && canWrite(workspace) && <NewRelease />} icon={Folder} /></section>}
+  </div>;
 }
 
 function ProjectSettings({ workspace, project, reload }: { workspace: Workspace; project: Project; reload(): void }) {
@@ -137,26 +144,37 @@ function ProjectSettings({ workspace, project, reload }: { workspace: Workspace;
       projectType: String(fields.get("projectType")).trim(), coverUrl: String(fields.get("coverUrl")).trim() || null,
     });
   }
-  return <>
-    <section className="panel form-panel"><SectionHead title="项目信息" />
-      <form className="stack" onSubmit={save}>
-        <Field label="项目名称"><input name="name" defaultValue={project.name} required maxLength={100} disabled={!canWrite(workspace)} /></Field>
-        <Field label="项目说明"><textarea name="description" defaultValue={project.description ?? ""} rows={3} maxLength={1000} disabled={!canWrite(workspace)} /></Field>
-        <div className="form-columns">
-          <Field label="项目类型"><input name="projectType" defaultValue={project.projectType ?? defaultProjectType} required maxLength={60} disabled={!canWrite(workspace)} /></Field>
-          <Field label="路由模式"><select name="routing" defaultValue={project.routing} disabled={!canWrite(workspace)}><option value="STATIC">静态文件</option><option value="SPA">单页应用（SPA）</option></select></Field>
-        </div>
-        <Field label="封面图片地址" help="填写公网 HTTPS 图片地址。留空可清除封面。"><input name="coverUrl" type="url" maxLength={2048} defaultValue={project.coverUrl ?? ""} placeholder="https://example.com/cover.png" disabled={!canWrite(workspace)} /></Field>
-        {canWrite(workspace) && <div><button className="button primary" disabled={busy}>保存设置</button></div>}
-      </form>
-      <Problem message={error} />{notice && <div className="notice good" role="status"><CheckCircle2 size={17} />{notice}</div>}
-    </section>
-    {canAdmin(workspace) && <section className="panel form-panel admin-danger"><SectionHead title="项目管理" />
-      <div className="action-row"><span><strong>{project.archivedAt ? "恢复项目" : "归档项目"}</strong><small>归档状态可在项目列表中筛选。</small></span><button className="button secondary" disabled={busy} onClick={() => void mutate("PATCH", { archived: !project.archivedAt })}><Archive size={16} />{project.archivedAt ? "恢复" : "归档"}</button></div>
-      <div className="action-row"><span><strong>删除项目</strong><small>请求删除当前工作空间中的项目。</small></span><button className="button danger-button" disabled={busy} onClick={() => setConfirmDelete(true)}><Trash2 size={16} />删除</button></div>
-      {confirmDelete && <div className="confirm-box" role="group" aria-label="确认删除项目"><p>确定删除「{project.name}」？</p><div className="inline-actions"><button className="button secondary" onClick={() => setConfirmDelete(false)} disabled={busy}>取消</button><button className="button danger-button" onClick={() => void mutate("DELETE")} disabled={busy}>确认删除</button></div></div>}
-    </section>}
-  </>;
+  const editable = canWrite(workspace);
+  return <div className="page-column">
+    <Problem message={error} />{notice && <div className="notice good" role="status"><CheckCircle2 size={17} />{notice}</div>}
+    <div className="page-columns">
+      <section className="panel form-panel">
+        <SectionHead title="项目信息" />
+        <form className="stack" onSubmit={save}>
+          <fieldset className="field-group" disabled={!editable}><legend>项目资料</legend><div className="field-group-body">
+            <div className="form-columns">
+              <Field label="项目名称"><input name="name" defaultValue={project.name} required maxLength={100} /></Field>
+              <Field label="项目类型"><input name="projectType" defaultValue={project.projectType ?? defaultProjectType} required maxLength={60} /></Field>
+            </div>
+            <Field label="项目说明"><textarea name="description" defaultValue={project.description ?? ""} rows={3} maxLength={1000} /></Field>
+            <Field label="封面图片地址" help="填写公网 HTTPS 图片地址。留空可清除封面。"><input name="coverUrl" type="url" maxLength={2048} defaultValue={project.coverUrl ?? ""} placeholder="https://example.com/cover.png" /></Field>
+          </div></fieldset>
+          <fieldset className="field-group" disabled={!editable}><legend>站点访问</legend><div className="field-group-body">
+            <Field label="路由模式"><select name="routing" defaultValue={project.routing}><option value="STATIC">静态文件</option><option value="SPA">单页应用（SPA）</option></select></Field>
+          </div></fieldset>
+          {editable && <div><button className="button primary" disabled={busy}>保存设置</button></div>}
+        </form>
+      </section>
+      <div className="page-column">
+        <section className="panel form-panel"><SectionHead title="项目标识" /><code>{project.slug}</code></section>
+        {canAdmin(workspace) && <section className="panel form-panel admin-danger"><SectionHead title="项目管理" />
+          <div className="action-row"><span><strong>{project.archivedAt ? "恢复项目" : "归档项目"}</strong><small>归档状态可在项目列表中筛选。</small></span><button className="button secondary" disabled={busy} onClick={() => void mutate("PATCH", { archived: !project.archivedAt })}><Archive size={16} />{project.archivedAt ? "恢复" : "归档"}</button></div>
+          <div className="action-row section-divider"><span><strong>删除项目</strong><small>请求删除当前工作空间中的项目。</small></span><button className="button danger-button" disabled={busy} onClick={() => setConfirmDelete(true)}><Trash2 size={16} />删除</button></div>
+          {confirmDelete && <div className="confirm-box" role="group" aria-label="确认删除项目"><p>确定删除「{project.name}」？</p><div className="inline-actions"><button className="button secondary" onClick={() => setConfirmDelete(false)} disabled={busy}>取消</button><button className="button danger-button" onClick={() => void mutate("DELETE")} disabled={busy}>确认删除</button></div></div>}
+        </section>}
+      </div>
+    </div>
+  </div>;
 }
 
 const dnsProviderNames = { cloudflare: "Cloudflare DNS", aliyun: "阿里云 DNS" };
@@ -217,20 +235,33 @@ function TargetDomains({ workspace, target }: { workspace: Workspace; target: Ta
       ...(dnsZone && { dnsZoneId: dnsZone.id, confirmHostname: canonicalHostname }),
     });
   }
-  return <section className="panel form-panel">
+  return <section className="panel form-panel project-domain-target">
     <SectionHead title={target.name ?? "托管目标"} action={<ProviderLabel provider={target.provider} />} />
-    {target.url && <p><External url={target.url} /></p>}
-    {loading && !data ? <Loading /> : data?.length ? <div className="detail-list">{data.map(domain => <div className="domain-row" key={domain.id}>
-      <span className="item-icon"><Globe2 size={17} /></span><span><strong>{domain.status === "ACTIVE" && domain.tlsStatus === "ACTIVE" ? <External url={"https://" + domain.hostname + "/"} /> : domain.hostname}</strong><small>DNS {domain.dnsStatus ?? "—"} · TLS {domain.tlsStatus ?? "—"}</small>
-      {Array.isArray(domain.records) && domain.records.map(record => <small key={record.type + record.name + record.value}><code>{record.type} {record.name} → {record.value}</code></small>)}</span><Status value={domain.status} />
-      {canAdmin(workspace) && <div className="inline-actions"><button className="button secondary compact" disabled={Boolean(busy)} onClick={() => void mutate(domain.id, "/domains/" + domain.id + "/verify", "POST")}>验证</button>
-      {pendingDelete === domain.id ? <><button className="button danger-button compact" disabled={Boolean(busy)} onClick={() => void mutate(domain.id, "/domains/" + domain.id, "DELETE")}>确认移除</button><button className="icon-button" aria-label="取消移除" onClick={() => setPendingDelete("")}><X size={16} /></button></> :
-        <button className="icon-button" aria-label={"移除 " + domain.hostname} onClick={() => setPendingDelete(domain.id)} disabled={Boolean(busy)}><Trash2 size={16} /></button>}</div>}
-    </div>)}</div> : data && <p className="muted">暂无自定义域名。</p>}
-    <Problem message={error ?? failure} />
-    {notice && <div className="notice good" role="status"><CheckCircle2 size={17} />{notice}</div>}
-    {canBind && <><form className="stack" onSubmit={event => { event.preventDefault(); setConfirmBind(true); }}>
-      <div className="form-columns">
+    {target.url && <div><External url={target.url} /></div>}
+    <div className={canBind ? "page-columns equal-columns" : undefined}>
+      <div className="page-column">
+        <h3 className="project-subheading">自定义域名</h3>
+        {loading && !data ? <Loading /> : data?.length ? <div className="detail-list">{data.map(domain => <div className="domain-row" key={domain.id}>
+          <span className="item-icon"><Globe2 size={17} /></span>
+          <span>
+            <strong>{domain.status === "ACTIVE" && domain.tlsStatus === "ACTIVE" ? <External url={"https://" + domain.hostname + "/"} /> : domain.hostname}</strong>
+            <small>DNS {domain.dnsStatus ?? "—"} · TLS {domain.tlsStatus ?? "—"}</small>
+            {Array.isArray(domain.records) && domain.records.map(record => <small key={record.type + record.name + record.value}><code>{record.type} {record.name} → {record.value}</code></small>)}
+          </span>
+          <Status value={domain.status} />
+          {canAdmin(workspace) && <div className="inline-actions">
+            <button className="button secondary compact" disabled={Boolean(busy)} onClick={() => void mutate(domain.id, "/domains/" + domain.id + "/verify", "POST")}>验证</button>
+            {pendingDelete === domain.id ? <>
+              <button className="button danger-button compact" disabled={Boolean(busy)} onClick={() => void mutate(domain.id, "/domains/" + domain.id, "DELETE")}>确认移除</button>
+              <button className="icon-button" aria-label="取消移除" onClick={() => setPendingDelete("")}><X size={16} /></button>
+            </> : <button className="icon-button" aria-label={"移除 " + domain.hostname} onClick={() => setPendingDelete(domain.id)} disabled={Boolean(busy)}><Trash2 size={16} /></button>}
+          </div>}
+        </div>)}</div> : data && <p className="muted">暂无自定义域名。</p>}
+        <Problem message={error ?? failure} />
+        {notice && <div className="notice good" role="status"><CheckCircle2 size={17} />{notice}</div>}
+      </div>
+      {canBind && <div className="page-column"><form onSubmit={event => { event.preventDefault(); setConfirmBind(true); }}>
+        <fieldset className="field-group"><legend>绑定域名</legend><div className="field-group-body">
         <Field label="自定义域名"><input placeholder="www.example.com" value={hostname} disabled={Boolean(busy)} onChange={event => { setHostname(event.target.value); setSelectedDnsZoneId(""); setConfirmBind(false); }} required /></Field>
         {managedDnsAvailable && canonicalHostname && <Field label="DNS 配置" help={!zones.loading && !zones.error && !matchingZones.length
           ? "自动添加需要管理员为该域名配置托管 DNS 区域。" : undefined}>
@@ -241,17 +272,18 @@ function TargetDomains({ workspace, target }: { workspace: Workspace; target: Ta
           </select>
         </Field>}
         {nativeZoneIdRequired && <Field label="Cloudflare Zone ID" help="绑定 Workers 自定义域名所需。"><input value={zoneId} pattern="[a-fA-F0-9]{32}" required disabled={Boolean(busy)} onChange={event => { setZoneId(event.target.value); setConfirmBind(false); }} placeholder="输入 32 位 Zone ID" /></Field>}
-      </div>
-      {managedDnsAvailable && zones.error && <Problem message="无法读取可用的 DNS 区域。" retry={zones.reload} />}
-      <div><button className="button secondary" disabled={Boolean(busy) || !canonicalHostname || selectionUnavailable || confirmBind}><Plus size={16} />{configuringExistingDomain ? "配置 DNS" : "添加域名"}</button></div>
-    </form>{confirmBind && !selectionUnavailable && <div className="confirm-box" role="group" aria-label="确认绑定域名">
-      <p>{configuringExistingDomain ? `确认已获授权为「${canonicalHostname}」配置 DNS。` : `确认已获授权将「${canonicalHostname}」绑定到此目标。继续后将向托管平台提交绑定。`}
-        {dnsZone ? ` 将通过 ${dnsProviderNames[dnsZone.provider]} 在「${dnsZone.zone}」配置记录。` : workersDomain ? " Cloudflare Workers 将配置所需的 DNS 记录。" : ""}</p>
-      <div className="inline-actions">
-        <button className="button secondary" disabled={Boolean(busy)} onClick={() => setConfirmBind(false)}>取消</button>
-        <button className="button primary" disabled={Boolean(busy)} onClick={bind}>{configuringExistingDomain ? (failure ? "重试 DNS 配置" : "确认配置 DNS") : "确认绑定"}</button>
-      </div>
-    </div>}</>}
+        {managedDnsAvailable && zones.error && <Problem message="无法读取可用的 DNS 区域。" retry={zones.reload} />}
+        <div><button className="button secondary" disabled={Boolean(busy) || !canonicalHostname || selectionUnavailable || confirmBind}><Plus size={16} />{configuringExistingDomain ? "配置 DNS" : "添加域名"}</button></div>
+        </div></fieldset>
+      </form>{confirmBind && !selectionUnavailable && <div className="confirm-box" role="group" aria-label="确认绑定域名">
+        <p>{configuringExistingDomain ? `确认已获授权为「${canonicalHostname}」配置 DNS。` : `确认已获授权将「${canonicalHostname}」绑定到此目标。继续后将向托管平台提交绑定。`}
+          {dnsZone ? ` 将通过 ${dnsProviderNames[dnsZone.provider]} 在「${dnsZone.zone}」配置记录。` : workersDomain ? " Cloudflare Workers 将配置所需的 DNS 记录。" : ""}</p>
+        <div className="inline-actions">
+          <button className="button secondary" disabled={Boolean(busy)} onClick={() => setConfirmBind(false)}>取消</button>
+          <button className="button primary" disabled={Boolean(busy)} onClick={bind}>{configuringExistingDomain ? (failure ? "重试 DNS 配置" : "确认配置 DNS") : "确认绑定"}</button>
+        </div>
+      </div>}</div>}
+    </div>
   </section>;
 }
 
@@ -267,20 +299,21 @@ function TargetHistory({ workspace, target }: { workspace: Workspace; target: Ta
   </section>;
 }
 
-function TargetVersionComparison({ targets, versions }: { targets: Target[]; versions: Version[] }) {
+function TargetVersionComparison({ targets, versions, latest }: { targets: Target[]; versions: Version[]; latest?: Version }) {
   const byId = new Map(versions.map(version => [version.id, version]));
-  const latest = versions.reduce<Version | undefined>((current, version) =>
-    !current || version.number > current.number ? version : current, undefined);
   return <section className="panel form-panel" aria-label="托管目标版本对比">
     <SectionHead title="托管目标版本对比" description={latest ? "最新保存版本 v" + latest.number : "暂无保存版本"} />
-    {targets.length ? <div className="detail-list">{targets.map(target => {
+    {targets.length ? <div className="detail-list project-targets">{targets.map(target => {
       const active = target.currentVersionId ? byId.get(target.currentVersionId) : undefined;
       return <div className="target-row" key={target.id}>
-        <ProviderLabel provider={target.provider} />
+        <ProviderMark provider={target.provider} />
         <span><strong>{target.name ?? target.remoteProjectId ?? target.id}</strong>
-          <small>{active ? "当前版本 v" + active.number + (active.id === latest?.id ? " · 已是最新版本" : " · 有更新版本") :
-            target.currentVersionId ? "当前版本详情不可用" : "暂无已发布版本"}</small></span>
-        <External url={target.url} />
+          <small>{target.provider ? providerNames[target.provider] : "托管目标"}</small></span>
+        <span className="project-target-version">
+          <strong>{active ? "当前版本 v" + active.number : target.currentVersionId ? "当前版本详情不可用" : "暂无已发布版本"}</strong>
+          {active && <small>{active.id === latest?.id ? "已是最新版本" : "有更新版本"}</small>}
+        </span>
+        {target.url && <External url={target.url} />}
       </div>;
     })}</div> : <Empty title="暂无托管目标" description="发布向导会为你选择的托管账户创建目标。" icon={Cloud} />}
   </section>;
@@ -301,48 +334,92 @@ export function ProjectDetail({ workspace, id }: { workspace: Workspace; id: str
   const [busy, setBusy] = useState("");
   const [historyTarget, setHistoryTarget] = useState("");
   const [reported, setReported] = useState(false);
+  const tabId = useId();
   const activeHistory = data?.targets.find(target => target.id === historyTarget);
-  const tabs = [{ id: "overview", label: "概览" }, { id: "versions", label: "版本" }, { id: "deployments", label: "发布记录" }, { id: "github", label: "GitHub" }, { id: "migrations", label: "跨平台迁移" }, { id: "domains", label: "域名" }, { id: "settings", label: "设置" }, { id: "report", label: "举报" }];
+  const tabs = [{ id: "overview", label: "概览" }, { id: "versions", label: "版本" }, { id: "deployments", label: "发布记录" }, { id: "domains", label: "域名" }, { id: "github", label: "GitHub" }, { id: "migrations", label: "跨平台迁移" }, { id: "settings", label: "设置" }, { id: "report", label: "举报" }];
   if (!data) return <><Go href="/projects" kind="ghost"><ArrowLeft size={16} />返回项目</Go><Problem message={error} retry={reload} />{loading && <Loading />}</>;
   const { project, targets, versions, deployments } = data;
   const release = "/deployments/new/" + project.id;
   const writable = canWrite(workspace) && !project.archivedAt;
+  const latest = versions.reduce<Version | undefined>((current, version) =>
+    !current || version.number > current.number ? version : current, undefined);
+  const historyTargets = targets.filter(target => target.remoteProjectId);
+  function selectTab(value: string) {
+    setTab(value);
+    setFailure("");
+  }
+
   async function download(version: Version) {
     setFailure(""); setBusy(version.id);
     try { await downloadVersion(workspace.id, version); }
     catch (error) { setFailure(errorText(error)); }
     finally { setBusy(""); }
   }
-  return <>
-    <Header title={project.name} description={project.description || project.slug} eyebrow={<Link className="back-link" href="/projects"><ArrowLeft size={15} />所有项目</Link>} actions={writable && <NewRelease href={release} />} />
-    <div className="tabs" role="tablist" aria-label="项目详情">{tabs.map(value => <button key={value.id} role="tab" aria-selected={tab === value.id} onClick={() => { setTab(value.id); setFailure(""); }}>{value.label}</button>)}</div>
+  return <div className="page-column project-detail">
+    <Header title={project.name} description={project.description ?? undefined} eyebrow={<Link className="back-link" href="/projects"><ArrowLeft size={15} />所有项目</Link>}
+      actions={(project.archivedAt || writable) && <>{project.archivedAt && <Status value="ARCHIVED" />}{writable && <NewRelease href={release} />}</>} />
+    <div className="tabs project-tabs" role="tablist" aria-label="项目详情">{tabs.map((value, index) => <button type="button" key={value.id} id={tabId + value.id} role="tab"
+      tabIndex={tab === value.id ? 0 : -1} aria-selected={tab === value.id} aria-controls={tab === value.id ? tabId + "-panel" : undefined} onClick={() => selectTab(value.id)}
+      onKeyDown={event => {
+        const next = { ArrowLeft: (index + tabs.length - 1) % tabs.length, ArrowRight: (index + 1) % tabs.length, Home: 0, End: tabs.length - 1 }[event.key];
+        if (next === undefined) return;
+        event.preventDefault();
+        selectTab(tabs[next].id);
+        document.getElementById(tabId + tabs[next].id)?.focus();
+      }}>{value.label}</button>)}</div>
     <Problem message={error ?? failure} retry={error ? reload : undefined} />
-    {tab === "overview" && <div className="project-overview">
-      <TargetVersionComparison targets={targets} versions={versions} />
-      <section className="panel form-panel"><SectionHead title="项目信息" /><ProjectCover source={project.coverUrl} />
-        <dl className="info-grid"><div><dt>项目标识</dt><dd><code>{project.slug}</code></dd></div><div><dt>项目类型</dt><dd>{project.projectType ?? defaultProjectType}</dd></div><div><dt>路由模式</dt><dd>{project.routing === "SPA" ? "单页应用（SPA）" : "静态文件"}</dd></div><div><dt>已保存版本</dt><dd>{versions.length}</dd></div><div><dt>创建时间</dt><dd>{formatDate(project.createdAt)}</dd></div></dl>
+    <div className="page-column" id={tabId + "-panel"} role="tabpanel" aria-labelledby={tabId + tab} tabIndex={0}>
+    {tab === "overview" && <div className="page-columns">
+      <div className="page-column">
+        <dl className="panel project-detail-summary">
+          <div><dt>托管目标</dt><dd>{targets.length}</dd></div>
+          <div><dt>已发布目标</dt><dd>{targets.filter(target => target.currentVersionId).length}</dd></div>
+          <div><dt>已保存版本</dt><dd>{versions.length}</dd></div>
+        </dl>
+        <TargetVersionComparison targets={targets} versions={versions} latest={latest} />
+      </div>
+      <section className="panel form-panel">
+        <SectionHead title="项目信息" />
+        <ProjectCover source={project.coverUrl} />
+        <dl className="project-properties">
+          <div><dt>项目标识</dt><dd><code>{project.slug}</code></dd></div>
+          <div><dt>项目类型</dt><dd>{project.projectType ?? defaultProjectType}</dd></div>
+          <div><dt>路由模式</dt><dd>{project.routing === "SPA" ? "单页应用（SPA）" : "静态文件"}</dd></div>
+          <div><dt>创建时间</dt><dd>{formatDate(project.createdAt)}</dd></div>
+        </dl>
       </section>
     </div>}
-    {tab === "versions" && <section className="panel form-panel"><SectionHead title="产物版本" description="下载版本原件，或选择一个已有版本重新发布。" />
-      {versions.length ? <div className="detail-list">{versions.map(version => <div className="version-row" key={version.id}>
-        <span className="item-icon"><Layers3 size={19} /></span>
-        <span><strong>v{version.number}{version.message ? " · " + version.message : ""}</strong><small>{[(version.githubSourceKey || version.canDownload === false) && "GitHub 来源", version.filename ?? version.artifact?.filename ?? version.artifact?.originalName, formatBytes(version.size ?? version.artifact?.size ?? version.artifact?.totalBytes), formatDate(version.createdAt)].filter(Boolean).join(" · ")}</small></span>
-        <div className="inline-actions">{version.canDownload !== false && !version.githubSourceKey && <button className="button secondary compact" onClick={() => void download(version)} disabled={Boolean(busy)}><Download size={15} />下载</button>}{writable && <Go href={release + "/" + version.id} kind="ghost">发布<ArrowRight size={14} /></Go>}</div>
-      </div>)}</div> :
-        <Empty title="暂无版本" icon={HardDrive} action={writable && <NewRelease href={release} />} />}
+    {tab === "versions" && <section className="panel form-panel">
+      <SectionHead title="产物版本" description="下载版本原件，或选择一个已有版本重新发布。" />
+      {versions.length ? <div className="detail-list project-versions">{versions.map(version =>
+        <div className="version-row" key={version.id}>
+          <span className="item-icon"><Layers3 size={19} /></span>
+          <div className="project-version-label">
+            <div className="inline-actions"><strong>v{version.number}</strong>{version.id === latest?.id && <span className="project-version-current">最新保存</span>}</div>
+            {version.message && <span>{version.message}</span>}
+            <small>{[(version.githubSourceKey || version.canDownload === false) && "GitHub 来源", version.filename ?? version.artifact?.filename ?? version.artifact?.originalName, formatBytes(version.size ?? version.artifact?.size ?? version.artifact?.totalBytes)].filter(Boolean).join(" · ")}</small>
+          </div>
+          {version.createdAt && <time dateTime={version.createdAt}>{formatDate(version.createdAt)}</time>}
+          <div className="inline-actions project-version-actions">{version.canDownload !== false && !version.githubSourceKey && <button className="button secondary compact" onClick={() => void download(version)} disabled={Boolean(busy)}><Download size={15} />下载</button>}{writable && <Go href={release + "/" + version.id} kind="ghost">发布<ArrowRight size={14} /></Go>}</div>
+        </div>
+      )}</div> : <Empty title="暂无版本" icon={HardDrive} action={writable && <NewRelease href={release} />} />}
     </section>}
-    {tab === "deployments" && <>
+    {tab === "deployments" && <div className="page-column">
       <section className="panel dash-panel"><SectionHead title="发布记录" />{deployments.length ? <DeploymentTable deployments={deployments} projects={[project]} /> : <Empty title="暂无发布记录" icon={Activity} />}</section>
-      {targets.some(target => target.remoteProjectId) && <div className="toolbar"><label className="field"><span>托管平台历史</span><select className="select-control" value={historyTarget} onChange={event => setHistoryTarget(event.target.value)}><option value="">选择托管目标</option>{targets.filter(target => target.remoteProjectId).map(target => <option key={target.id} value={target.id}>{target.name ?? target.remoteProjectId}</option>)}</select></label></div>}
+      {historyTargets.length > 0 && <section className="panel form-panel">
+        <SectionHead title="远程部署历史" />
+        <Field label="托管平台历史"><select value={historyTarget} onChange={event => setHistoryTarget(event.target.value)}><option value="">选择托管目标</option>{historyTargets.map(target => <option key={target.id} value={target.id}>{target.name ?? target.remoteProjectId}</option>)}</select></Field>
+      </section>}
       {activeHistory && <TargetHistory workspace={workspace} target={activeHistory} />}
-    </>}
+    </div>}
     {tab === "github" && <GitHubSource workspace={workspace} project={project} targets={targets} versions={versions} reloadProject={reload} />}
     {tab === "migrations" && <ProjectMigration workspace={workspace} project={project} targets={targets} versions={versions} deployments={deployments}
-      reloadProject={reload} onDomains={() => setTab("domains")} />}
-    {tab === "domains" && <div className="stack">{targets.length ? targets.map(target => <TargetDomains key={target.id} workspace={workspace} target={target} />) : <section className="panel"><Empty title="暂无可关联的托管目标" description="完成首次发布后可在这里管理自定义域名。" icon={Globe2} /></section>}</div>}
+      reloadProject={reload} onDomains={() => selectTab("domains")} />}
+    {tab === "domains" && <div className="page-column">{targets.length ? targets.map(target => <TargetDomains key={target.id} workspace={workspace} target={target} />) : <section className="panel"><Empty title="暂无可关联的托管目标" description="完成首次发布后可在这里管理自定义域名。" icon={Globe2} /></section>}</div>}
     {tab === "settings" && <ProjectSettings workspace={workspace} project={project} reload={reload} />}
-    {tab === "report" && <section className="panel form-panel"><SectionHead title="举报项目" />
-      {reported ? <p role="status">举报已提交给工作空间管理员。</p> : <form className="stack" onSubmit={async event => {
+    {tab === "report" && <div className="page-columns"><section className="panel form-panel">
+      <SectionHead title="举报项目" description="举报将提交给当前工作空间管理员。" action={<Flag size={19} />} />
+      {reported ? <div className="notice good" role="status"><CheckCircle2 size={17} />举报已提交给工作空间管理员。</div> : <form className="stack" onSubmit={async event => {
         event.preventDefault();
         const fields = new FormData(event.currentTarget);
         setBusy("report"); setFailure("");
@@ -352,9 +429,13 @@ export function ProjectDetail({ workspace, id }: { workspace: Workspace; id: str
         } catch (error) { setFailure(errorText(error)); }
         finally { setBusy(""); }
       }}>
-        <Field label="问题说明"><textarea name="reason" required minLength={5} maxLength={2000} rows={4} /></Field>
+        <Field label="问题说明" help="5 至 2000 个字符。"><textarea name="reason" required minLength={5} maxLength={2000} rows={5} /></Field>
         <div><button className="button secondary" disabled={Boolean(busy)}>提交举报</button></div>
       </form>}
-    </section>}
-  </>;
+    </section><section className="panel form-panel">
+      <SectionHead title="举报对象" />
+      <dl className="project-properties"><div><dt>项目</dt><dd>{project.name}</dd></div><div><dt>工作空间</dt><dd>{workspace.name}</dd></div></dl>
+    </section></div>}
+    </div>
+  </div>;
 }

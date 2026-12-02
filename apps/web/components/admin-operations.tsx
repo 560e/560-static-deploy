@@ -104,62 +104,86 @@ export function AdminOperations({ workspace }: { workspace: Workspace }) {
     <Problem message={failure} />
     <section className="panel form-panel">
       <SectionHead title="服务状态" action={<Activity size={20} />} />
-      <dl className="info-grid">{Object.entries({ "PostgreSQL": result.data.health.database, "Redis": result.data.health.redis, "发布 Worker": result.data.health.worker })
+      <dl className="info-grid service-status-list">{Object.entries({ "PostgreSQL": result.data.health.database, "Redis": result.data.health.redis, "发布 Worker": result.data.health.worker })
         .map(([label, online]) => <div key={label}><dt>{label}</dt><dd><Status value={online ? "CONNECTED" : "ERROR"} /></dd></div>)}</dl>
     </section>
-    <section className="panel form-panel">
-      <SectionHead title="托管账户配额" action={<Gauge size={20} />} />
-      <form className="stack" onSubmit={updateQuota}>
-        <Field label="托管账户"><select value={selected} onChange={event => setSelected(event.target.value)}>
-          <option value="">选择账户</option>{result.data.accounts.map(account => <option key={account.id} value={account.id}>{account.name}</option>)}
-        </select></Field>
-        {selected && <>
-          <Field label="指标"><select value={metric} onChange={event => setMetric(event.target.value)}>
-            {Object.entries(metrics).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
-          </select></Field>
-          <div className="form-columns" key={selected + metric}>
-            {metric === "commercial-use" ? <Field label="管理员商用政策"><select name="limit" defaultValue="">
-              <option value="">不变</option><option value="1">已确认允许商用</option><option value="0">不允许商用</option>
-            </select></Field> : <Field label={metric === "monthly-cost-cny-cents" ? "管理员登记的月费用估计（人民币分）" : "管理员上限"}>
-              <input name="limit" type="number" min={0} max={2147483647} placeholder="留空则不变" />
-            </Field>}
-            <label className="check-option"><input name="clearLimit" type="checkbox" /> 清除上限或政策</label>
-            {canRecordUsage && <>
-              <Field label="实际使用量"><input name="used" type="number" min={0} max={2147483647} placeholder="留空则不变" /></Field>
-              <Field label="观测时间" help="留空时记录提交时间。"><input name="observedAt" type="datetime-local" /></Field>
-              <label className="check-option"><input name="clearUsage" type="checkbox" /> 清除使用量</label>
-            </>}
-          </div>
-          <div><button className="button secondary" disabled={busy}>保存配额</button></div>
-        </>}
-      </form>
-      <Problem message={quotas.error} retry={quotas.reload} />
-      {selected && (visibleQuotas?.length ? <dl className="info-grid">{visibleQuotas.map(entry => <div key={entry.id}><dt>{metrics[entry.metric] ?? entry.metric}</dt>
-        {entry.metric === "commercial-use"
-          ? <dd>{entry.limit == null ? "未知" : entry.limit === 1 ? "允许商用" : "不允许商用"}</dd>
-          : consumption.has(entry.metric)
-            ? <dd>使用 {quotaValue(entry.used)} · 上限 {entry.isUnlimited ? "无固定上限" : quotaValue(entry.limit)} · 观测剩余 {quotaValue(entry.remaining)}</dd>
-            : <dd>{quotaValue(entry.limit)}</dd>}
-        <small>{quotaSources[entry.source] ?? entry.source}
-          {entry.observedAt && <> · 使用量观测于 {formatDate(entry.observedAt)}</>}
-          {entry.limitObservedAt && <> · 上限记录于 {formatDate(entry.limitObservedAt)}</>}</small></div>)}</dl>
-        : <p className="muted">当前没有配额观测记录。</p>)}
-    </section>
-    <section className="panel form-panel">
-      <SectionHead title="项目举报" action={<ShieldCheck size={20} />} />
-      {result.data.reports.length ? <div className="detail-list">{result.data.reports.map(report => <div className="stack" key={report.id}>
-        <strong>{report.reason}</strong><small className="muted">{report.projectId} · {formatDate(report.createdAt)} · {report.status === "CLOSED" ? "已关闭" : "待处理"}</small>
-        {report.status !== "CLOSED" && <form className="inline-actions" onSubmit={event => void closeReport(event, report.id)}>
-          <input name="resolution" required minLength={5} maxLength={2000} aria-label="处理说明" placeholder="记录处理说明" />
-          <button className="button secondary compact" disabled={busy}>关闭举报</button>
-        </form>}
-      </div>)}</div> : <Empty title="暂无举报" icon={ShieldCheck} />}
-    </section>
-    <section className="panel form-panel">
-      <SectionHead title="近期操作日志" action={<ClipboardList size={20} />} />
-      {result.data.audit.length ? <dl className="info-grid">{result.data.audit.map(entry => <div key={entry.id}><dt><code>{entry.action}</code></dt>
-        <dd>{formatDate(entry.createdAt)}</dd>{entry.requestId && <small>{entry.requestId}</small>}</div>)}</dl> :
-        <Empty title="暂无操作记录" icon={ClipboardList} />}
-    </section>
+    <div className="page-columns">
+      <section className="panel form-panel">
+        <SectionHead title="托管账户配额" action={<Gauge size={20} />} />
+        <form className="stack" onSubmit={updateQuota}>
+          <fieldset className="field-group" disabled={busy}>
+            <legend>记录对象</legend>
+            <div className={selected ? "form-columns" : undefined}>
+              <Field label="托管账户"><select value={selected} onChange={event => setSelected(event.target.value)}>
+                <option value="">选择账户</option>{result.data.accounts.map(account => <option key={account.id} value={account.id}>{account.name}</option>)}
+              </select></Field>
+              {selected && <Field label="指标"><select value={metric} onChange={event => setMetric(event.target.value)}>
+                {Object.entries(metrics).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+              </select></Field>}
+            </div>
+          </fieldset>
+          {selected && <>
+            <div className="stack" key={selected + metric}>
+              <fieldset className="field-group" disabled={busy}>
+                <legend>上限或政策</legend>
+                <div className="field-group-body">
+                  {metric === "commercial-use" ? <Field label="管理员商用政策"><select name="limit" defaultValue="">
+                    <option value="">不变</option><option value="1">已确认允许商用</option><option value="0">不允许商用</option>
+                  </select></Field> : <Field label={metric === "monthly-cost-cny-cents" ? "管理员登记的月费用估计（人民币分）" : "管理员上限"}>
+                    <input name="limit" type="number" min={0} max={2147483647} placeholder="留空则不变" />
+                  </Field>}
+                  <label className="check-option"><input name="clearLimit" type="checkbox" /> 清除上限或政策</label>
+                </div>
+              </fieldset>
+              {canRecordUsage && <fieldset className="field-group" disabled={busy}>
+                <legend>使用量观测</legend>
+                <div className="field-group-body">
+                  <div className="form-columns">
+                    <Field label="实际使用量"><input name="used" type="number" min={0} max={2147483647} placeholder="留空则不变" /></Field>
+                    <Field label="观测时间" help="留空时记录提交时间。"><input name="observedAt" type="datetime-local" /></Field>
+                  </div>
+                  <label className="check-option"><input name="clearUsage" type="checkbox" /> 清除使用量</label>
+                </div>
+              </fieldset>}
+            </div>
+            <div><button className="button primary" disabled={busy}>保存配额</button></div>
+          </>}
+        </form>
+        <Problem message={quotas.error} retry={quotas.reload} />
+        {selected && <div className="section-divider stack">
+          <h3 className="section-subheading">当前配额记录</h3>
+          {quotas.loading && !quotas.data ? <Loading label="正在读取配额" /> : visibleQuotas?.length
+            ? <dl className="info-grid quota-readings">{visibleQuotas.map(entry => <div key={entry.id}><dt>{metrics[entry.metric] ?? entry.metric}</dt>
+              {entry.metric === "commercial-use"
+                ? <dd>{entry.limit == null ? "未知" : entry.limit === 1 ? "允许商用" : "不允许商用"}</dd>
+                : consumption.has(entry.metric)
+                  ? <dd>使用 {quotaValue(entry.used)} · 上限 {entry.isUnlimited ? "无固定上限" : quotaValue(entry.limit)} · 观测剩余 {quotaValue(entry.remaining)}</dd>
+                  : <dd>{quotaValue(entry.limit)}</dd>}
+              <small>{quotaSources[entry.source] ?? entry.source}
+                {entry.observedAt && <> · 使用量观测于 {formatDate(entry.observedAt)}</>}
+                {entry.limitObservedAt && <> · 上限记录于 {formatDate(entry.limitObservedAt)}</>}</small></div>)}</dl>
+            : !quotas.error && <p className="muted">当前没有配额观测记录。</p>}
+        </div>}
+      </section>
+      <div className="page-column">
+        <section className="panel form-panel">
+          <SectionHead title="项目举报" action={<ShieldCheck size={20} />} />
+          {result.data.reports.length ? <div className="detail-list">{result.data.reports.map(report => <div className="stack" key={report.id}>
+            <div className="inline-actions"><strong>{report.reason}</strong><Status value={report.status === "CLOSED" ? "已关闭" : "待处理"} /></div>
+            <small className="muted"><code>{report.projectId}</code> · {formatDate(report.createdAt)}</small>
+            {report.status !== "CLOSED" && <form className="inline-actions" onSubmit={event => void closeReport(event, report.id)}>
+              <input name="resolution" required minLength={5} maxLength={2000} aria-label="处理说明" placeholder="记录处理说明" />
+              <button className="button secondary compact" disabled={busy}>关闭举报</button>
+            </form>}
+          </div>)}</div> : <Empty title="暂无举报" icon={ShieldCheck} />}
+        </section>
+        <section className="panel form-panel">
+          <SectionHead title="近期操作日志" action={<ClipboardList size={20} />} />
+          {result.data.audit.length ? <dl className="info-grid quota-readings admin-audit">{result.data.audit.map(entry => <div key={entry.id}><dt><code>{entry.action}</code></dt>
+            <dd>{formatDate(entry.createdAt)}</dd>{entry.requestId && <small>请求 {entry.requestId}</small>}</div>)}</dl> :
+            <Empty title="暂无操作记录" icon={ClipboardList} />}
+        </section>
+      </div>
+    </div>
   </>;
 }

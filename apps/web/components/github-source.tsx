@@ -88,7 +88,7 @@ export function GitHubSource({ workspace, project, targets, versions, reloadProj
     }
   }
 
-  return <>
+  return <div className="page-columns equal-columns project-github-layout">
     <section className="panel form-panel" aria-label="GitHub 源配置">
       <SectionHead title="GitHub 源配置" description="读取仓库中已生成的静态文件，创建版本并提交发布。" action={<GitBranch size={20} />} />
       <Problem message={result.error ? errorText(result.error) : undefined} retry={() => void result.refetch()} />
@@ -98,9 +98,11 @@ export function GitHubSource({ workspace, project, targets, versions, reloadProj
         ? <SourceForm key={source?.id ?? "new"} workspace={workspace} project={project} targets={targets} source={source} busy={busy} mutate={mutate} />
         : source ? <SourceSummary source={source} targets={targets} /> : <Empty title="尚未配置 GitHub 源" icon={GitBranch} />)}
     </section>
-    {source && <SyncStatus source={source} versions={versions} refresh={() => void result.refetch()} refreshing={result.isFetching} />}
-    <GitHubArchive key={project.id} workspace={workspace} project={project} versions={versions} />
-  </>;
+    <div className="page-column">
+      {source && <SyncStatus source={source} versions={versions} refresh={() => void result.refetch()} refreshing={result.isFetching} />}
+      <GitHubArchive key={project.id} workspace={workspace} project={project} versions={versions} />
+    </div>
+  </div>;
 }
 
 function SourceForm({ workspace, project, targets, source, busy, mutate }: {
@@ -147,21 +149,21 @@ function SourceForm({ workspace, project, targets, source, busy, mutate }: {
   });
 
   return <form className="stack" onSubmit={submit}>
-    <div className="form-columns">
-      <Field label="仓库所有者" help="GitHub 用户名或组织名称。"><input {...register("owner")} required maxLength={100} placeholder="例如 octocat" disabled={frozen} /></Field>
-      <Field label="仓库名称"><input {...register("repository")} required maxLength={100} placeholder="例如 website" disabled={frozen} /></Field>
-      <Field label="Git 引用" help="可以填写分支、标签或提交 SHA。"><input {...register("ref")} required maxLength={256} disabled={frozen} /></Field>
-      <Field label="静态目录" help="目录中需要有 index.html。填写 . 使用仓库根目录。"><input {...register("directory")} maxLength={220} disabled={frozen} /></Field>
-      <Field label="发布模式"><select {...register("mode")} disabled={frozen}><option value="PREVIEW">预览</option><option value="PRODUCTION">正式发布</option></select></Field>
-      {production && <Field label="正式发布确认" help={"输入项目标识「" + project.slug + "」以确认正式发布。"}><input {...register("confirmProduction")} required autoComplete="off" spellCheck={false} disabled={frozen} /></Field>}
-    </div>
-    <div className="field">
+    <fieldset className="field-group"><legend>源仓库</legend><div className="field-group-body">
+      <div className="form-columns">
+        <Field label="仓库所有者" help="GitHub 用户名或组织名称。"><input {...register("owner")} required maxLength={100} placeholder="例如 octocat" disabled={frozen} /></Field>
+        <Field label="仓库名称"><input {...register("repository")} required maxLength={100} placeholder="例如 website" disabled={frozen} /></Field>
+        <Field label="Git 引用" help="可以填写分支、标签或提交 SHA。"><input {...register("ref")} required maxLength={256} disabled={frozen} /></Field>
+        <Field label="静态目录" help="目录中需要有 index.html。填写 . 使用仓库根目录。"><input {...register("directory")} maxLength={220} disabled={frozen} /></Field>
+      </div>
       <Field label="GitHub 只读令牌" help={source?.hasToken ? "留空保留当前仓库的令牌，输入新令牌可替换。" : "读取私有仓库时填写具有仓库内容读取权限的令牌。"}>
         <input {...register("token")} type="password" autoComplete="off" maxLength={4096} disabled={frozen || removeToken} />
       </Field>
       {source?.hasToken && <div className="inline-actions"><small>已配置令牌</small><label className="inline-actions"><input {...register("removeToken")} type="checkbox" disabled={frozen} />移除已配置令牌</label></div>}
-    </div>
-    <div className="field" role="group" aria-label="托管目标">
+    </div></fieldset>
+    <fieldset className="field-group"><legend>发布设置</legend><div className="field-group-body">
+      <Field label="发布模式"><select {...register("mode")} disabled={frozen}><option value="PREVIEW">预览</option><option value="PRODUCTION">正式发布</option></select></Field>
+      <div className="field" role="group" aria-label="托管目标">
       <span>托管目标</span>
       <Problem message={catalog.error} retry={catalog.reload} />
       {catalog.loading && !catalog.data && <Loading label="正在读取目标选项" />}
@@ -175,8 +177,10 @@ function SourceForm({ workspace, project, targets, source, busy, mutate }: {
         </label>;
       })}</div>}
       {unavailable.map(id => <label className="inline-actions" key={id}><input type="checkbox" checked disabled={frozen} onChange={() => toggleTarget(id, false)} />移除已失效目标 <code>{id}</code></label>)}
-    </div>
-    <label className="inline-actions"><input {...register("autoSync")} type="checkbox" disabled={frozen} />自动同步并发布</label>
+      </div>
+      {production && <Field label="正式发布确认" help={"输入项目标识「" + project.slug + "」以确认正式发布。"}><input {...register("confirmProduction")} required autoComplete="off" spellCheck={false} disabled={frozen} /></Field>}
+      <label className="inline-actions"><input {...register("autoSync")} type="checkbox" disabled={frozen} />自动同步并发布</label>
+    </div></fieldset>
     <div className="inline-actions">
       <button className="button primary" disabled={frozen || !isDirty || !ready || (production && !productionConfirmed)}>{busy === "save" ? "正在保存…" : "保存 GitHub 配置"}</button>
       {source && <>
@@ -192,7 +196,7 @@ function SourceForm({ workspace, project, targets, source, busy, mutate }: {
 }
 
 function SourceSummary({ source, targets }: { source: Source; targets: Target[] }) {
-  return <dl className="info-grid">
+  return <dl className="project-properties">
     <div><dt>GitHub 仓库</dt><dd><External url={"https://github.com/" + encodeURIComponent(source.owner) + "/" + encodeURIComponent(source.repository)}>{source.owner + "/" + source.repository}</External></dd></div>
     <div><dt>Git 引用</dt><dd><code>{source.ref}</code></dd></div>
     <div><dt>静态目录</dt><dd><code>{source.directory}</code></dd></div>
@@ -207,7 +211,7 @@ function SyncStatus({ source, versions, refresh, refreshing }: { source: Source;
   const version = versions.find(item => item.id === source.lastVersionId);
   return <section className="panel form-panel" aria-label="GitHub 同步状态">
     <SectionHead title="同步状态" action={<button className="button secondary compact" type="button" onClick={refresh} disabled={refreshing}><RefreshCw size={15} />刷新状态</button>} />
-    <dl className="info-grid">
+    <dl className="project-properties">
       <div><dt>最近结果</dt><dd>{syncLabels[source.lastStatus]}</dd></div>
       <div><dt>最近同步</dt><dd>{formatDate(source.lastSyncAt ?? undefined)}</dd></div>
       {source.autoSync && <div><dt>下次自动检查</dt><dd>{formatDate(source.nextSyncAt ?? undefined)}</dd></div>}

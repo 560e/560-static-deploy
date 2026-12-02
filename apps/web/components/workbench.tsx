@@ -68,8 +68,13 @@ function Login({ settings, onSuccess }: { settings: SiteSettings; onSuccess(sess
         <h1>登录工作台</h1>
         <p>管理你的静态站点、版本和托管目标。</p>
         <form className="stack" noValidate onSubmit={submit}>
-          <Field label="邮箱"><input type="email" required aria-invalid={Boolean(errors.email)} autoComplete="username" placeholder="name@example.com" {...register("email")} /></Field>
-          <Field label="密码"><input type="password" required aria-invalid={Boolean(errors.password)} autoComplete="current-password" placeholder="输入密码" {...register("password")} /></Field>
+          <fieldset className="field-group">
+            <legend>工作台账号</legend>
+            <div className="field-group-body">
+              <Field label="邮箱"><input type="email" required aria-invalid={Boolean(errors.email)} autoComplete="username" placeholder="name@example.com" {...register("email")} /></Field>
+              <Field label="密码"><input type="password" required aria-invalid={Boolean(errors.password)} autoComplete="current-password" placeholder="输入密码" {...register("password")} /></Field>
+            </div>
+          </fieldset>
           <Problem message={errors.email?.message ?? errors.password?.message ?? errors.root?.server?.message} />
           <Button variant="primary" type="submit" className="login-submit" disabled={isSubmitting}>{isSubmitting ? "登录中…" : "登录"}<ArrowRight size={17} /></Button>
         </form>

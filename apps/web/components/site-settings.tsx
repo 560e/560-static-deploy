@@ -26,11 +26,12 @@ export function SiteSettingsPanel({ settings, error, reload, onSaved }: {
   settings?: SiteSettings; error?: string; reload(): void; onSaved: ApplySettings;
 }) {
   return <section className="panel form-panel" aria-label="站点设置">
-    <SectionHead title="站点设置" description="登录页和管理台共用这些设置。" action={<Globe2 size={20} />} />
+    <SectionHead title="站点设置" description="登录页和管理台共用这些设置。" action={<Globe2 size={20} aria-hidden="true" />} />
     <Problem message={error} retry={reload} />
     {settings ? <>
       <SiteSettingsForm settings={settings} onSaved={onSaved} />
-      <div className="form-columns site-assets">
+      <div className="site-asset-list section-divider" role="group" aria-label="品牌素材">
+        <h3>品牌素材</h3>
         <SiteAssetSettings kind="logo" url={settings.logoUrl} onSaved={onSaved} />
         <SiteAssetSettings kind="icon" url={settings.iconUrl} onSaved={onSaved} />
       </div>
@@ -55,13 +56,18 @@ function SiteSettingsForm({ settings, onSaved }: { settings: SiteSettings; onSav
   });
 
   return <form className="stack" noValidate onSubmit={submit}>
-    <div className="form-columns">
-      <Field label="站点标题"><input required maxLength={siteSettingsLimits.title} aria-invalid={Boolean(errors.title)} {...register("title", {
-        validate: value => Boolean(value.trim()) || "请输入站点标题。",
-      })} /></Field>
-      <Field label="站点副标题"><input maxLength={siteSettingsLimits.subtitle} {...register("subtitle")} /></Field>
-    </div>
-    <Field label="附加版权信息" help={"固定署名为「" + copyrightOwner + "」。"}><input maxLength={siteSettingsLimits.copyrightText} {...register("copyrightText")} /></Field>
+    <fieldset className="field-group">
+      <legend>站点标识</legend>
+      <div className="field-group-body">
+        <div className="form-columns">
+          <Field label="站点标题"><input required maxLength={siteSettingsLimits.title} aria-invalid={Boolean(errors.title)} {...register("title", {
+            validate: value => Boolean(value.trim()) || "请输入站点标题。",
+          })} /></Field>
+          <Field label="站点副标题"><input maxLength={siteSettingsLimits.subtitle} {...register("subtitle")} /></Field>
+        </div>
+        <Field label="附加版权信息" help={"固定署名为「" + copyrightOwner + "」。"}><input maxLength={siteSettingsLimits.copyrightText} {...register("copyrightText")} /></Field>
+      </div>
+    </fieldset>
     <Problem message={errors.title?.message ?? errors.root?.server?.message} />
     {saved && !isDirty && <div className="notice good" role="status">站点设置已保存</div>}
     <div className="inline-actions"><Button type="submit" variant="primary" disabled={isSubmitting || !isDirty}>{isSubmitting ? "正在保存…" : "保存站点设置"}</Button></div>
@@ -120,17 +126,21 @@ function SiteAssetSettings({ kind, url, onSaved }: { kind: "logo" | "icon"; url?
     }
   }
 
-  return <fieldset className="stack site-asset" disabled={Boolean(busy)}>
+  return <fieldset className="field-group site-asset" disabled={Boolean(busy)}>
     <legend>{label}</legend>
-    <div className="site-asset-preview">{preview ? <img src={preview} alt={label + "预览"} /> : <><ImageIcon size={22} aria-hidden="true" />默认</>}</div>
-    <Field label="选择文件" help={"支持 " + formats + "，最大 " + limit + "。"}>
-      <input ref={input} type="file" accept={".png,.jpg,.jpeg,.webp" + (icon ? ",.ico" : "")} onChange={event => choose(event.currentTarget.files?.[0])} />
-    </Field>
-    <Problem message={error} />
-    {notice && <div className="notice good" role="status">{notice}</div>}
-    <div className="inline-actions">
-      <Button type="button" disabled={!draft} onClick={() => void save("PUT")}>{busy === "upload" ? "正在上传…" : (url ? "更换" : "上传") + actionName}</Button>
-      {url && <Button type="button" variant="ghost" onClick={() => void save("DELETE")}>{busy === "remove" ? "正在移除…" : "移除" + actionName}</Button>}
+    <div className="site-asset-content">
+      <div className="site-asset-preview">{preview ? <img src={preview} alt={label + "预览"} /> : <><ImageIcon size={22} aria-hidden="true" />默认</>}</div>
+      <div className="field-group-body">
+        <Field label="选择文件" help={"支持 " + formats + "，最大 " + limit + "。"}>
+          <input ref={input} type="file" accept={".png,.jpg,.jpeg,.webp" + (icon ? ",.ico" : "")} onChange={event => choose(event.currentTarget.files?.[0])} />
+        </Field>
+        <Problem message={error} />
+        {notice && <div className="notice good" role="status">{notice}</div>}
+        <div className="inline-actions">
+          <Button type="button" disabled={!draft} onClick={() => void save("PUT")}>{busy === "upload" ? "正在上传…" : (url ? "更换" : "上传") + actionName}</Button>
+          {url && <Button type="button" variant="ghost" onClick={() => void save("DELETE")}>{busy === "remove" ? "正在移除…" : "移除" + actionName}</Button>}
+        </div>
+      </div>
     </div>
   </fieldset>;
 }

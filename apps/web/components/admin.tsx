@@ -41,6 +41,7 @@ export function Accounts({ workspace }: { workspace: Workspace }) {
   const [busy, setBusy] = useState("");
   const writable = canAdmin(workspace);
   const providers = result.data?.providers ?? [];
+  const accounts = result.data?.accounts;
   const available = providers.filter(item => item.available !== false);
   const selectedProvider = available.some(item => item.id === provider) ? provider : available[0]?.id ?? provider;
   const edgeOne = selectedProvider === "tencent-edgeone";
@@ -100,21 +101,39 @@ export function Accounts({ workspace }: { workspace: Workspace }) {
     <Header title="托管账户" description="连接并验证静态站点发布所用的服务账户。" actions={writable && <button className="button primary" disabled={Boolean(busy)} onClick={() => { setShow(!show); setActive(null); setFailure(""); setSuccess(""); }}><Plus size={17} />连接账户</button>} />
     <Problem message={result.error ?? (active?.mode === "edit" ? undefined : failure)} retry={result.error ? result.reload : undefined} />
     {success && <div className="notice good" role="status"><CheckCircle2 size={17} />{success}</div>}
-    {show && writable && <section className="panel form-panel"><SectionHead title="连接托管账户" action={<button className="icon-button" aria-label="关闭账户表单" disabled={Boolean(busy)} onClick={() => { setShow(false); setFailure(""); }}><X size={18} /></button>} />
+    {show && writable && <section className="panel form-panel" aria-label="连接托管账户">
+      <SectionHead title="连接托管账户" action={<button className="icon-button" aria-label="关闭账户表单" disabled={Boolean(busy)} onClick={() => { setShow(false); setFailure(""); }}><X size={18} /></button>} />
       <form className="stack" onSubmit={save}>
-        <div className="form-columns">
-          <Field label="托管平台"><select value={selectedProvider} onChange={event => setProvider(event.target.value as ProviderId)} required>{available.map(item => <option key={item.id} value={item.id}>{item.name ?? providerNames[item.id]}</option>)}</select></Field>
-          <Field label="账户名称"><input name="name" required maxLength={100} placeholder="例如 团队测试账户" /></Field>
+        <div className="account-setup">
+          <fieldset className="field-group">
+            <legend>平台</legend>
+            <div className="field-group-body">
+              <Field label="托管平台"><select value={selectedProvider} onChange={event => setProvider(event.target.value as ProviderId)} required>{available.map(item => <option key={item.id} value={item.id}>{item.name ?? providerNames[item.id]}</option>)}</select></Field>
+              {!available.length && <p className="muted">当前没有可配置的托管平台。</p>}
+            </div>
+          </fieldset>
+          <fieldset className="field-group">
+            <legend>账户标识</legend>
+            <div className="field-group-body">
+              <Field label="账户名称"><input name="name" required maxLength={100} placeholder="例如 团队测试账户" /></Field>
+              {edgeOne ? <div className="form-columns">
+                <Field label="账户区域"><select name="region"><option value="global">国际站</option><option value="china">中国站</option></select></Field>
+                <Field label="加速区域"><select name="area"><option value="global">全球</option><option value="overseas">中国大陆以外</option><option value="mainland">中国大陆</option></select></Field>
+              </div> : <Field key={createIdField.label} label={createIdField.label}><input name="accountId" required pattern={createIdField.pattern} placeholder={createIdField.placeholder} autoComplete="off" /></Field>}
+            </div>
+          </fieldset>
+          <fieldset className="field-group">
+            <legend>访问凭证</legend>
+            <div className="field-group-body"><AccountTokenField /></div>
+          </fieldset>
         </div>
-        {edgeOne ? <div className="form-columns"><Field label="账户区域"><select name="region"><option value="global">国际站</option><option value="china">中国站</option></select></Field><Field label="加速区域"><select name="area"><option value="global">全球</option><option value="overseas">中国大陆以外</option><option value="mainland">中国大陆</option></select></Field></div> :
-          <Field key={createIdField.label} label={createIdField.label}><input name="accountId" required pattern={createIdField.pattern} placeholder={createIdField.placeholder} autoComplete="off" /></Field>}
-        <AccountTokenField />
-        {!available.length && <p className="muted">当前没有可配置的托管平台。</p>}
         <div className="inline-actions"><button className="button primary" disabled={Boolean(busy) || !available.length}>保存账户</button><button className="button ghost" type="button" disabled={Boolean(busy)} onClick={() => { setShow(false); setFailure(""); }}>取消</button></div>
       </form>
     </section>}
-    {result.loading && !result.data ? <Loading /> : result.data && <section className="panel form-panel"><SectionHead title="已连接的账户" />
-      {result.data.accounts.length ? <div className="detail-list">{result.data.accounts.map(account => {
+    {result.loading && !accounts ? <Loading /> : accounts && <div className={providers.length ? "page-columns" : "page-column"}>
+      <section className="panel form-panel account-list" aria-label="已连接的账户">
+        <SectionHead title="已连接的账户" action={<span className="tag">{accounts.length} 个账户</span>} />
+      {accounts.length ? <div className="detail-list">{accounts.map(account => {
         const mode = active?.id === account.id ? active.mode : undefined;
         const status = account.enabled === false ? "DISABLED" : account.connection ?? account.status;
         const checked = account.checkedAt ?? account.lastCheckedAt;
@@ -124,8 +143,11 @@ export function Accounts({ workspace }: { workspace: Workspace }) {
         const idField = accountIdField(account.provider);
         return <div key={account.id}>
           <div className="account-row">
-            <ProviderMark provider={account.provider} /><span><strong>{account.name}</strong><small>{providerNames[account.provider]} {masked}</small></span>
-            <span className="account-status"><Status value={status} />{checked && <small>{formatDate(checked)}</small>}</span>
+            <div className="account-row-identity">
+              <ProviderMark provider={account.provider} />
+              <span><strong>{account.name}</strong><small>{providerNames[account.provider]}{masked && <> · <code>{masked}</code></>}</small></span>
+            </div>
+            <span className="account-status"><Status value={status} />{checked && <small><time dateTime={checked}>{formatDate(checked)}</time></small>}</span>
             <div className="inline-actions">
               <button className="button secondary compact" aria-label={"查看 " + account.name} aria-expanded={mode === "view"} disabled={Boolean(busy)} onClick={() => open(account.id, "view")}>查看</button>
               {writable && <>
@@ -136,26 +158,50 @@ export function Accounts({ workspace }: { workspace: Workspace }) {
           </div>
           {mode === "view" && <section className="account-details stack" aria-label="账户详情">
             <SectionHead title="账户详情" />
-            <dl className="info-grid">
-              <div><dt>账户名称</dt><dd>{account.name}</dd></div>
-              <div><dt>托管平台</dt><dd>{providerNames[account.provider]}</dd></div>
-              {isEdgeOne ? <>
-                <div><dt>账户区域</dt><dd>{account.region === "china" ? "中国站" : "国际站"}</dd></div>
-                <div><dt>加速区域</dt><dd>{account.area === "mainland" ? "中国大陆" : account.area === "overseas" ? "中国大陆以外" : "全球"}</dd></div>
-              </> : <div><dt>{idField.label}</dt><dd><code>{account.accountId ?? "—"}</code></dd></div>}
-              <div><dt>API Token</dt><dd>{masked ?? "—"}</dd></div>
-              <div><dt>连接状态</dt><dd><Status value={status} /></dd></div>
-              <div><dt>上次验证</dt><dd>{formatDate(checked)}</dd></div>
-            </dl>
+            <div className="account-detail-grid">
+              <div className="account-fact" role="group" aria-label="托管平台">
+                <h3>托管平台</h3>
+                <div className="account-fact-platform"><ProviderMark provider={account.provider} /><strong>{providerNames[account.provider]}</strong></div>
+              </div>
+              <div className="account-fact" role="group" aria-label="账户标识">
+                <h3>账户标识</h3>
+                <dl className="admin-facts">
+                  <div><dt>账户名称</dt><dd>{account.name}</dd></div>
+                  {isEdgeOne ? <>
+                    <div><dt>账户区域</dt><dd>{account.region === "china" ? "中国站" : "国际站"}</dd></div>
+                    <div><dt>加速区域</dt><dd>{account.area === "mainland" ? "中国大陆" : account.area === "overseas" ? "中国大陆以外" : "全球"}</dd></div>
+                  </> : <div><dt>{idField.label}</dt><dd><code>{account.accountId ?? "—"}</code></dd></div>}
+                </dl>
+              </div>
+              <div className="account-fact" role="group" aria-label="访问凭证">
+                <h3>访问凭证</h3>
+                <dl className="admin-facts"><div><dt>API Token</dt><dd><code>{masked ?? "—"}</code></dd></div></dl>
+              </div>
+              <div className="account-fact" role="group" aria-label="连接验证">
+                <h3>连接验证</h3>
+                <dl className="admin-facts">
+                  <div><dt>连接状态</dt><dd><Status value={status} /></dd></div>
+                  <div><dt>上次验证</dt><dd>{checked ? <time dateTime={checked}>{formatDate(checked)}</time> : "—"}</dd></div>
+                </dl>
+              </div>
+            </div>
           </section>}
           {mode === "edit" && writable && <section className="account-details stack" aria-label="编辑托管账户">
             <SectionHead title="编辑托管账户" />
             <form className="stack" onSubmit={event => void update(event, account)}>
-              <Field label="账户名称"><input name="name" defaultValue={account.name} required maxLength={100} /></Field>
-              {!isEdgeOne && <Field label={idField.label} help={editableId ? "修改后请重新验证连接。" : "该账户保留现有账户标识。"}>
-                <input name="accountId" defaultValue={account.accountId ?? ""} required pattern={idField.pattern} disabled={!editableId} autoComplete="off" />
-              </Field>}
-              {account.sourceAccountId ? <p className="muted">共享账户的令牌由账户所有者维护。</p> : <AccountTokenField replacement />}
+              <fieldset className="field-group">
+                <legend>账户标识</legend>
+                <div className="field-group-body">
+                  <Field label="账户名称"><input name="name" defaultValue={account.name} required maxLength={100} /></Field>
+                  {!isEdgeOne && <Field label={idField.label} help={editableId ? "修改后请重新验证连接。" : "该账户保留现有账户标识。"}>
+                    <input name="accountId" defaultValue={account.accountId ?? ""} required pattern={idField.pattern} disabled={!editableId} autoComplete="off" />
+                  </Field>}
+                </div>
+              </fieldset>
+              <fieldset className="field-group">
+                <legend>访问凭证</legend>
+                <div className="field-group-body">{account.sourceAccountId ? <p className="muted">共享账户的令牌由账户所有者维护。</p> : <AccountTokenField replacement />}</div>
+              </fieldset>
               <Problem message={failure} />
               <div className="inline-actions">
                 <button className="button primary" disabled={Boolean(busy)}>{busy === "edit" ? "保存中…" : "保存修改"}</button>
@@ -165,7 +211,20 @@ export function Accounts({ workspace }: { workspace: Workspace }) {
           </section>}
         </div>;
       })}</div> : <Empty title="暂无托管账户" description="连接工作空间的托管账户，开始发布静态项目。" icon={Cloud} action={writable && !show && <button className="button secondary" onClick={() => setShow(true)}><Plus size={16} />连接账户</button>} />}
-    </section>}
+      </section>
+      {providers.length > 0 && <section className="panel form-panel" aria-label="发布平台">
+        <SectionHead title="发布平台" />
+        <ul className="admin-list">{providers.map(item => (
+          <li className="admin-icon-row" key={item.id}>
+            <ProviderMark provider={item.id} />
+            <div>
+              <strong>{item.name ?? providerNames[item.id]}</strong>
+              <small>{item.available === false ? "暂不可配置" : accounts.filter(account => account.provider === item.id).length + " 个账户"}</small>
+            </div>
+          </li>
+        ))}</ul>
+      </section>}
+    </div>}
   </>;
 }
 
@@ -177,6 +236,9 @@ export function Team({ workspace }: { workspace: Workspace }) {
   const [failure, setFailure] = useState("");
   const [busy, setBusy] = useState(false);
   const writable = canAdmin(workspace);
+  const members = result.data;
+  const roleCounts = new Map<string, number>();
+  for (const member of members ?? []) roleCounts.set(member.role, (roleCounts.get(member.role) ?? 0) + 1);
   async function add(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const fields = new FormData(event.currentTarget);
@@ -190,16 +252,48 @@ export function Team({ workspace }: { workspace: Workspace }) {
   return <>
     <Header title="成员" description="管理工作空间成员和角色。" actions={writable && <button className="button primary" onClick={() => setShow(!show)}><Plus size={17} />添加成员</button>} />
     <Problem message={result.error ?? failure} retry={result.error ? result.reload : undefined} />
-    {show && writable && <section className="panel form-panel"><SectionHead title="添加成员" /><form className="stack" onSubmit={add}>
-      <div className="form-columns"><Field label="邮箱"><input name="email" type="email" required placeholder="name@example.com" /></Field><Field label="显示名称"><input name="name" maxLength={100} placeholder="选填" /></Field></div>
-      <div className="form-columns"><Field label="角色"><select name="role" defaultValue="MEMBER"><option value="VIEWER">只读成员</option><option value="MEMBER">成员</option><option value="DEVELOPER">开发者</option><option value="ADMIN">管理员</option></select></Field>
-        <Field label="初始密码" help="为新账号设置。已有账号可留空。"><input name="password" type="password" minLength={12} autoComplete="new-password" placeholder="至少 12 个字符" /></Field></div>
-      <div className="inline-actions"><button className="button primary" disabled={busy}>添加成员</button><button className="button ghost" type="button" onClick={() => setShow(false)}>取消</button></div>
-    </form></section>}
-    <section className="panel form-panel"><SectionHead title="工作空间成员" />
-      {result.data?.length ? <div className="detail-list">{result.data.map(member => <div className="member-row" key={member.id}><span className="avatar">{(member.name || member.email)[0].toUpperCase()}</span><span><strong>{member.name || member.email}</strong><small>{member.email}</small></span><span className="tag">{roleNames[member.role] ?? member.role}</span></div>)}</div> :
-        result.loading ? <Loading /> : result.data && <Empty title="暂无成员记录" icon={UsersRound} />}
-    </section>
+    <div className={roleCounts.size > 0 ? "page-columns" : "page-column"}>
+      <div className="page-column">
+        {show && writable && <section className="panel form-panel" aria-label="添加成员">
+          <SectionHead title="添加成员" />
+          <form className="stack" onSubmit={add}>
+            <fieldset className="field-group">
+              <legend>账号信息</legend>
+              <div className="field-group-body">
+                <div className="form-columns">
+                  <Field label="邮箱"><input name="email" type="email" required placeholder="name@example.com" /></Field>
+                  <Field label="显示名称"><input name="name" maxLength={100} placeholder="选填" /></Field>
+                </div>
+                <Field label="初始密码" help="为新账号设置。已有账号可留空。"><input name="password" type="password" minLength={12} autoComplete="new-password" placeholder="至少 12 个字符" /></Field>
+              </div>
+            </fieldset>
+            <fieldset className="field-group">
+              <legend>工作空间权限</legend>
+              <div className="field-group-body">
+                <Field label="角色"><select name="role" defaultValue="MEMBER"><option value="VIEWER">只读成员</option><option value="MEMBER">成员</option><option value="DEVELOPER">开发者</option><option value="ADMIN">管理员</option></select></Field>
+              </div>
+            </fieldset>
+            <div className="inline-actions"><button className="button primary" disabled={busy}>添加成员</button><button className="button ghost" type="button" onClick={() => setShow(false)}>取消</button></div>
+          </form>
+        </section>}
+        <section className="panel form-panel" aria-label="工作空间成员">
+          <SectionHead title="工作空间成员" action={members && <span className="tag">{members.length} 位成员</span>} />
+          {members?.length ? <div className="detail-list">{members.map(member => (
+            <div className="member-row" key={member.id}>
+              <span className="avatar" aria-hidden="true">{(member.name || member.email)[0].toUpperCase()}</span>
+              <span><strong>{member.name || member.email}</strong>{member.name && <small>{member.email}</small>}</span>
+              <span className="tag">{roleNames[member.role] ?? member.role}</span>
+            </div>
+          ))}</div> : result.loading ? <Loading /> : members && <Empty title="暂无成员记录" icon={UsersRound} />}
+        </section>
+      </div>
+      {roleCounts.size > 0 && <section className="panel form-panel" aria-label="角色分布">
+        <SectionHead title="角色分布" />
+        <dl className="admin-facts">{[...roleCounts].map(([role, count]) => (
+          <div key={role}><dt>{roleNames[role] ?? role}</dt><dd>{count} 位成员</dd></div>
+        ))}</dl>
+      </section>}
+    </div>
   </>;
 }
 
@@ -251,7 +345,7 @@ function WebhookSettings({ workspaceId }: { workspaceId: string }) {
     catch { setFailure("复制签名密钥失败。请手动复制。"); }
   }
 
-  return <section className="panel form-panel" aria-label="Webhook 管理">
+  return <section className="panel form-panel integration-panel" aria-label="Webhook 管理">
     <SectionHead title="Webhook" description="将验证成功的发布发送到公网 HTTPS 接收地址。" action={
       <button type="button" className="button secondary compact" aria-expanded={show} disabled={busy}
         onClick={() => { setShow(!show); setFailure(""); }}><Plus size={15} />创建 Webhook</button>
@@ -267,8 +361,13 @@ function WebhookSettings({ workspaceId }: { workspaceId: string }) {
       </div>
     </div>}
     {show && <form className="stack" onSubmit={create}>
-      <Field label="接收地址"><input type="url" name="url" required maxLength={1024} placeholder="https://example.com/webhooks" disabled={busy} /></Field>
-      <p className="muted">发布验证成功 <code>deployment.success</code></p>
+      <fieldset className="field-group">
+        <legend>接收设置</legend>
+        <div className="field-group-body">
+          <Field label="接收地址"><input type="url" name="url" required maxLength={1024} placeholder="https://example.com/webhooks" disabled={busy} /></Field>
+          <dl className="admin-facts"><div><dt>触发事件</dt><dd>发布验证成功 <code>deployment.success</code></dd></div></dl>
+        </div>
+      </fieldset>
       <div className="inline-actions"><button className="button primary" disabled={busy}>保存 Webhook</button>
         <button className="button ghost" type="button" disabled={busy} onClick={() => setShow(false)}>取消</button></div>
     </form>}
@@ -323,21 +422,71 @@ export function Developer({ workspace }: { workspace: Workspace }) {
   return <>
     <Header title="开发者" description="管理访问令牌和发布通知，接入 REST API、CLI 和 MCP。" actions={writable && <button className="button primary" onClick={() => { setShow(!show); setFailure(""); }}><Plus size={17} />创建令牌</button>} />
     <Problem message={result.error ?? failure} retry={result.error ? result.reload : undefined} />
-    {secret && <section className="panel form-panel"><SectionHead title="保存新令牌" description="明文仅在创建时显示，复制后请存入机密管理工具。" action={<button className="icon-button" aria-label="关闭令牌" onClick={() => setSecret("")}><X size={18} /></button>} /><div className="copy-row"><input readOnly aria-label="新 API 令牌" value={secret} /><button className="button secondary" onClick={() => void copy()}><Copy size={16} />{copied ? "已复制" : "复制"}</button></div></section>}
-    {show && writable && <section className="panel form-panel"><SectionHead title="创建 API 令牌" /><form className="stack" onSubmit={create}>
-      <div className="form-columns"><Field label="令牌名称"><input name="name" required maxLength={100} placeholder="例如 自动发布" /></Field><Field label="有效期（天）"><input name="expiresInDays" type="number" required min={1} max={365} defaultValue={30} /></Field></div>
-      <fieldset className="scope-box"><legend>权限范围</legend>{tokenScopes.map(scope => <label key={scope}><input type="checkbox" name="scope" value={scope} /><code>{scope}</code></label>)}</fieldset>
-      <div className="inline-actions"><button className="button primary" disabled={busy}>创建令牌</button><button type="button" className="button ghost" onClick={() => setShow(false)}>取消</button></div>
-    </form></section>}
-    {writable && <section className="panel form-panel"><SectionHead title="API 令牌" />
-      {result.data?.length ? <div className="detail-list">{result.data.map(token => <div className="token-row" key={token.id}><span className="item-icon"><KeyRound size={17} /></span><span><strong>{token.name} {token.prefix && <code>{token.prefix}…</code>}</strong><small>{token.scopes.join(" · ")}</small></span><small className="muted">{token.revokedAt ? "已撤销" : token.expiresAt ? "到期 " + formatDate(token.expiresAt) : formatDate(token.createdAt)}</small>{writable && !token.revokedAt && (revokeId === token.id ? <div className="inline-actions"><button className="button danger-button compact" onClick={() => void revoke(token.id)} disabled={busy}>确认撤销</button><button className="icon-button" aria-label="取消撤销" onClick={() => setRevokeId("")}><X size={16} /></button></div> : <button className="button secondary compact" onClick={() => setRevokeId(token.id)} disabled={busy}><Trash2 size={15} />撤销</button>)}</div>)}</div> :
-        result.loading ? <Loading /> : result.data && <Empty title="暂无 API 令牌" icon={KeyRound} />}
-    </section>}
-    {writable && <WebhookSettings key={id} workspaceId={id} />}
-    <section className="panel form-panel"><SectionHead title="接入指南" /><div className="guide-grid">
-      <div><Code2 size={21} /><strong>REST API</strong><p>使用 Bearer Token 和工作空间 ID 调用 <code>/api/v1</code>。</p><a className="button secondary compact" href="/api/docs-json" target="_blank" rel="noreferrer"><BookOpen size={15} />OpenAPI</a></div>
-      <div><Terminal size={21} /><strong>CLI / MCP</strong><p>通过环境变量配置 <code>DEPLOY560_ORIGIN</code>、<code>DEPLOY560_TOKEN</code> 和 <code>DEPLOY560_WORKSPACE</code>。</p></div>
-    </div></section>
+    <div className={writable ? "page-columns" : "page-column"}>
+      {writable && <div className="page-column">
+        {secret && <section className="panel form-panel" aria-label="保存新令牌">
+          <SectionHead title="保存新令牌" description="明文仅在创建时显示，复制后请存入机密管理工具。" action={<button className="icon-button" aria-label="关闭令牌" onClick={() => setSecret("")}><X size={18} /></button>} />
+          <div className="copy-row"><input readOnly aria-label="新 API 令牌" value={secret} /><button className="button secondary" onClick={() => void copy()}><Copy size={16} />{copied ? "已复制" : "复制"}</button></div>
+        </section>}
+        {show && <section className="panel form-panel" aria-label="创建 API 令牌">
+          <SectionHead title="创建 API 令牌" />
+          <form className="stack" onSubmit={create}>
+            <fieldset className="field-group">
+              <legend>基本信息</legend>
+              <div className="field-group-body form-columns">
+                <Field label="令牌名称"><input name="name" required maxLength={100} placeholder="例如 自动发布" /></Field>
+                <Field label="有效期（天）"><input name="expiresInDays" type="number" required min={1} max={365} defaultValue={30} /></Field>
+              </div>
+            </fieldset>
+            <fieldset className="field-group">
+              <legend>权限范围</legend>
+              <div className="admin-scope-grid">{tokenScopes.map(scope => <label key={scope}><input type="checkbox" name="scope" value={scope} /><code>{scope}</code></label>)}</div>
+            </fieldset>
+            <div className="inline-actions"><button className="button primary" disabled={busy}>创建令牌</button><button type="button" className="button ghost" onClick={() => setShow(false)}>取消</button></div>
+          </form>
+        </section>}
+        <section className="panel form-panel integration-panel" aria-label="API 令牌">
+          <SectionHead title="API 令牌" />
+          {result.data?.length ? <div className="detail-list">{result.data.map(token => (
+            <div className="token-row" key={token.id}>
+              <span className="item-icon"><KeyRound size={17} aria-hidden="true" /></span>
+              <span><strong>{token.name} {token.prefix && <code>{token.prefix}…</code>}</strong><small>{token.scopes.join(" · ")}</small></span>
+              <small className="muted">{token.revokedAt ? "已撤销" : token.expiresAt ? "到期 " + formatDate(token.expiresAt) : formatDate(token.createdAt)}</small>
+              {!token.revokedAt && (revokeId === token.id ? <div className="inline-actions">
+                <button className="button danger-button compact" onClick={() => void revoke(token.id)} disabled={busy}>确认撤销</button>
+                <button className="icon-button" aria-label="取消撤销" onClick={() => setRevokeId("")}><X size={16} /></button>
+              </div> : <button className="button secondary compact" onClick={() => setRevokeId(token.id)} disabled={busy}><Trash2 size={15} />撤销</button>)}
+            </div>
+          ))}</div> : result.loading ? <Loading /> : result.data && <Empty title="暂无 API 令牌" icon={KeyRound} />}
+        </section>
+        <WebhookSettings key={id} workspaceId={id} />
+      </div>}
+      <section className="panel form-panel admin-guide" aria-label="接入指南">
+        <SectionHead title="接入指南" />
+        <div className="admin-guide-list">
+          <div className="admin-icon-row">
+            <span className="item-icon"><Code2 size={19} aria-hidden="true" /></span>
+            <div>
+              <h3>REST API</h3>
+              <p>使用 Bearer Token 和工作空间 ID 调用 <code>/api/v1</code>。</p>
+              <a className="button secondary compact" href="/api/docs-json" target="_blank" rel="noreferrer"><BookOpen size={15} />OpenAPI</a>
+            </div>
+          </div>
+          <div className="admin-icon-row">
+            <span className="item-icon"><Terminal size={19} aria-hidden="true" /></span>
+            <div>
+              <h3>CLI / MCP</h3>
+              <p>连接时配置以下环境变量。</p>
+              <ul>
+                <li><code>DEPLOY560_ORIGIN</code></li>
+                <li><code>DEPLOY560_TOKEN</code></li>
+                <li><code>DEPLOY560_WORKSPACE</code></li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
   </>;
 }
 
@@ -347,12 +496,42 @@ export function Settings({ workspace, theme, onTheme, siteSettings }: { workspac
   const load = useCallback((signal: AbortSignal) => api<Stats>("/system/stats", id, { signal }), [id]);
   const result = useResource(["settings", id], load);
   const themes = [{ id: "system", label: "跟随系统", icon: Monitor }, { id: "light", label: "浅色", icon: Sun }, { id: "dark", label: "深色", icon: Moon }] as const;
+  const appearance = <section className="panel form-panel appearance-panel" aria-label="外观">
+    <SectionHead title="外观" action={<Settings2 size={20} aria-hidden="true" />} />
+    <div className="theme-options" role="group" aria-label="显示主题">
+      {themes.map(({ id, label, icon: Icon }) => (
+        <button className={"theme-option" + (theme === id ? " active" : "")} key={id} type="button" aria-pressed={theme === id} onClick={() => onTheme(id)}>
+          <span className={"appearance-sample " + id} aria-hidden="true"><span /></span>
+          <span className="appearance-label"><Icon size={14} aria-hidden="true" />{label}</span>
+        </button>
+      ))}
+    </div>
+  </section>;
   return <>
     <Header title="系统设置" description="查看工作空间信息、资源用量并调整显示偏好。" />
-    {siteSettings}
-    <section className="panel form-panel"><SectionHead title="工作空间" action={<ShieldCheck size={20} />} /><dl className="info-grid"><div><dt>工作空间名称</dt><dd>{workspace.name}</dd></div><div><dt>当前角色</dt><dd>{roleNames[workspace.role] ?? workspace.role}</dd></div><div><dt>工作空间 ID</dt><dd><code>{workspace.id}</code></dd></div></dl></section>
-    <section className="panel form-panel"><SectionHead title="外观" action={<Settings2 size={20} />} /><div className="theme-options" role="group" aria-label="显示主题">{themes.map(({ id, label, icon: Icon }) => <button className={"theme-option" + (theme === id ? " active" : "")} key={id} aria-pressed={theme === id} onClick={() => onTheme(id)}><Icon size={22} /><strong>{label}</strong></button>)}</div></section>
-    <section className="panel form-panel"><SectionHead title="资源用量" /><Problem message={result.error} retry={result.reload} />{result.loading && !result.data ? <Loading /> : result.data && <dl className="info-grid"><div><dt><HardDrive size={16} />产物存储</dt><dd>{formatBytes(result.data.storageBytes)}</dd></div><div><dt><Server size={16} />可用托管平台</dt><dd>{result.data.providers ?? "—"}</dd></div><div><dt><Activity size={16} />发布成功率</dt><dd>{result.data.successRate != null ? new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 1 }).format(result.data.successRate) + "%" : "—"}</dd></div></dl>}</section>
+    <div className={siteSettings ? "page-columns" : "page-columns equal-columns"}>
+      {siteSettings || appearance}
+      <div className="page-column">
+        {siteSettings && appearance}
+        <section className="panel form-panel" aria-label="工作空间">
+          <SectionHead title="工作空间" action={<ShieldCheck size={20} aria-hidden="true" />} />
+          <dl className="admin-facts">
+            <div><dt>工作空间名称</dt><dd>{workspace.name}</dd></div>
+            <div><dt>当前角色</dt><dd>{roleNames[workspace.role] ?? workspace.role}</dd></div>
+            <div><dt>工作空间 ID</dt><dd><code>{workspace.id}</code></dd></div>
+          </dl>
+        </section>
+        <section className="panel form-panel" aria-label="资源用量">
+          <SectionHead title="资源用量" />
+          <Problem message={result.error} retry={result.reload} />
+          {result.loading && !result.data ? <Loading /> : result.data && <dl className="admin-facts">
+            <div><dt><HardDrive size={16} aria-hidden="true" />产物存储</dt><dd>{formatBytes(result.data.storageBytes)}</dd></div>
+            <div><dt><Server size={16} aria-hidden="true" />可用托管平台</dt><dd>{result.data.providers ?? "—"}</dd></div>
+            <div><dt><Activity size={16} aria-hidden="true" />发布成功率</dt><dd>{result.data.successRate != null ? new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 1 }).format(result.data.successRate) + "%" : "—"}</dd></div>
+          </dl>}
+        </section>
+      </div>
+    </div>
     <AdminOperations key={workspace.id} workspace={workspace} />
   </>;
 }

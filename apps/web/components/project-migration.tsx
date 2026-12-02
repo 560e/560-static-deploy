@@ -57,7 +57,7 @@ export function ProjectMigration({ workspace, project, targets, versions, deploy
       ? current.map(row => row.id === migration.id ? migration : row) : [migration, ...current]);
   }
 
-  return <>
+  return <div className="page-columns equal-columns project-migration-layout">
     <section className="panel form-panel" aria-label="跨平台迁移">
       <SectionHead title="跨平台迁移" description="在另一托管平台发布旧站当前已验证的版本。旧站会继续运行。" action={<ArrowRightLeft size={20} />} />
       {writable && (sources.length ? <StartMigration workspace={workspace} sources={sources} versions={versions} targets={targets}
@@ -70,7 +70,7 @@ export function ProjectMigration({ workspace, project, targets, versions, deploy
       {result.data?.length ? result.data.map(migration => <MigrationRecord key={migration.id} migration={migration} targets={targets} versions={versions}
         workspace={workspace} path={path} writable={writable} onDomains={onDomains} onUpdated={apply} />) : result.data && <Empty title="暂无迁移记录" icon={ArrowRightLeft} />}
     </section>
-  </>;
+  </div>;
 }
 
 function StartMigration({ workspace, sources, versions, targets, projectPath, onQueued, reloadProject }: {
@@ -139,17 +139,20 @@ function StartMigration({ workspace, sources, versions, targets, projectPath, on
   }
 
   return <form className="stack" onSubmit={start}>
-    <Field label="旧站托管目标"><select value={source.target.id} disabled={busy} onChange={event => { setSourceId(event.target.value); setAccountId(""); setTargetId(""); setConfirmed(""); }}>
+    <fieldset className="field-group"><legend>旧站</legend><div className="field-group-body">
+      <Field label="旧站托管目标"><select value={source.target.id} disabled={busy} onChange={event => { setSourceId(event.target.value); setAccountId(""); setTargetId(""); setConfirmed(""); }}>
       {sources.map(({ target }) => <option key={target.id} value={target.id}>{targetLabel(target)} · {target.provider && providerNames[target.provider]}</option>)}
     </select></Field>
-    <dl className="info-grid">
+    <dl className="project-properties">
       <div><dt>已验证的当前版本</dt><dd><code>{versionLabel(versions, source.versionId)}</code></dd></div>
       <div><dt>旧站地址</dt><dd>{source.url ? <External url={source.url} /> :
         <Link className="text-link" href={"/deployments/" + encodeURIComponent(source.deploymentId)}>查看旧站发布</Link>}</dd></div>
     </dl>
+    </div></fieldset>
+    <fieldset className="field-group"><legend>新站</legend><div className="field-group-body">
     <Problem message={catalog.error} retry={catalog.reload} />
     {catalog.loading && !catalog.data && <Loading label="正在读取可用托管账户" />}
-    {catalog.data && (accounts.length ? <div className="form-columns">
+    {catalog.data && (accounts.length ? <>
       <Field label="新站托管账户"><select value={account?.id ?? ""} required disabled={busy} onChange={event => { setAccountId(event.target.value); setTargetId(""); setTargetName(""); setConfirmed(""); }}>
         <option value="">选择另一托管平台的账户</option>{accounts.map(item => <option key={item.id} value={item.id}>{item.name} · {providerNames[item.provider]}</option>)}
       </select></Field>
@@ -161,10 +164,11 @@ function StartMigration({ workspace, sources, versions, targets, projectPath, on
         <input value={targetName} required={explicitName} disabled={busy} maxLength={49} pattern={String.raw`[a-z0-9](?:[a-z0-9\-]{0,47}[a-z0-9])?`}
           onChange={event => { setTargetName(event.target.value); setConfirmed(""); }} />
       </Field>}
-    </div> : <Empty title="暂无其他托管平台的可用账户" action={<Go href="/accounts">管理托管账户</Go>} icon={ArrowRightLeft} />)}
+    </> : <Empty title="暂无其他托管平台的可用账户" action={<Go href="/accounts">管理托管账户</Go>} icon={ArrowRightLeft} />)}
     {existing?.currentVersionId && <div className="notice">新目标已有生产版本。提交后将在该目标发布旧站当前版本。</div>}
     {account && <label className="inline-actions"><input type="checkbox" disabled={busy} checked={confirmed === fingerprint}
       onChange={event => setConfirmed(event.target.checked ? fingerprint : "")} />我确认在新目标发布旧站当前版本</label>}
+    </div></fieldset>
     <Problem message={failure || (nameTaken ? "该目标标识已存在。请选择现有目标或填写新的标识。" : undefined)} />
     {notice && <div className="notice good" role="status"><CheckCircle2 size={17} />{notice}</div>}
     {account && <div className="inline-actions"><button type="submit" className="button primary" disabled={!ready || busy}>{busy ? "正在提交…" : "开始迁移"}</button></div>}
@@ -180,11 +184,13 @@ function MigrationRecord({ migration, targets, versions, workspace, path, writab
   const oldUrl = httpsUrl(migration.oldUrl);
   const newUrl = migration.verifiedAt ? httpsUrl(migration.url) : undefined;
   const verified = Boolean(migration.verifiedAt) && migration.status === "READY";
-  return <article className="panel form-panel" aria-label="跨平台迁移记录">
-    <div className="inline-actions"><ProviderLabel provider={source?.provider} /><ArrowRightLeft size={15} /><ProviderLabel provider={destination?.provider} />
-      {migration.status === "COMPLETE" ? <span role="status">迁移已确认</span> : verified ? <span role="status">新站 HTTPS 已验证</span>
-        : <Status value={migration.status === "SUCCESS" ? "UNVERIFIED" : migration.status} />}</div>
-    <dl className="info-grid">
+  return <article className="project-migration-record" aria-label="跨平台迁移记录">
+    <header className="project-migration-status">
+      {migration.status === "COMPLETE" ? <strong role="status">迁移已确认</strong> : verified ? <strong role="status">新站 HTTPS 已验证</strong>
+        : <Status value={migration.status === "SUCCESS" ? "UNVERIFIED" : migration.status} />}
+      <div className="inline-actions"><ProviderLabel provider={source?.provider} /><ArrowRightLeft size={15} aria-hidden="true" /><ProviderLabel provider={destination?.provider} /></div>
+    </header>
+    <dl className="project-properties">
       <div><dt>静态版本</dt><dd><code>{versionLabel(versions, migration.versionId)}</code></dd></div>
       <div><dt>旧目标</dt><dd>{targetLabel(source)}{oldUrl && <> · <External url={oldUrl}>旧站地址</External></>}</dd></div>
       <div><dt>新目标</dt><dd>{targetLabel(destination)}{newUrl && <> · <External url={newUrl}>已验证的新站地址</External></>}</dd></div>
@@ -240,7 +246,7 @@ function ConfirmMigration({ workspace, migration, path, onUpdated }: {
     }
   }
 
-  return <form className="stack" onSubmit={complete}>
+  return <form className="stack section-divider" onSubmit={complete}>
     {admin && <>
       <Problem message={domains.error ? errorText(domains.error) : undefined} retry={() => void domains.refetch()} />
       {domains.isPending ? <Loading label="正在读取已验证域名" /> : <Field label="关联已验证域名" help="可选。仅显示通过此次发布后的 DNS 和 HTTPS 验证的域名。"><select value={hostname} disabled={busy}

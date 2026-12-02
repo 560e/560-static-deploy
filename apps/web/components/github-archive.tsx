@@ -72,13 +72,13 @@ function ArchiveSummary({ archive, versions }: { archive: ArchiveState; versions
   const path = archive.owner + "/" + archive.repository;
   const version = versions.find(candidate => candidate.id === archive.lastVersionId);
   return <>
-    <dl className="info-grid">
+    <dl className="project-properties">
       <div><dt>归档仓库</dt><dd>{archive.url ? <External url={archive.url}>{path}</External> : <code>{path}</code>}</dd></div>
-      <div><dt>所有者类型</dt><dd>{ownerTypes[archive.ownerType]}</dd></div>
-      <div><dt>仓库可见性</dt><dd>{visibilityNames[archive.visibility]}</dd></div>
       <div><dt>归档状态</dt><dd role="status">{statuses[archive.status]}</dd></div>
       <div><dt>最近归档版本</dt><dd>{version ? <span title={version.id}>{"v" + version.number}</span> : <code>{archive.lastVersionId ?? "—"}</code>}</dd></div>
       <div><dt>GitHub 提交</dt><dd><code>{archive.commit ?? "—"}</code></dd></div>
+      <div><dt>所有者类型</dt><dd>{ownerTypes[archive.ownerType]}</dd></div>
+      <div><dt>仓库可见性</dt><dd>{visibilityNames[archive.visibility]}</dd></div>
       {archive.lastError && <div><dt>最近错误</dt><dd><code>{archive.lastError}</code></dd></div>}
     </dl>
     {archive.status === "UNKNOWN" && <div className="notice">请使用同一版本重试。平台会先核对上次归档的结果。</div>}
@@ -131,12 +131,13 @@ function ArchiveForm({ project, versions, archive, busy, send }: {
   }
 
   return <form className="stack" onSubmit={submit}>
-    <div className="form-columns">
+    <fieldset className="field-group"><legend>静态产物</legend><div className="field-group-body">
       <Field label="归档版本"><select value={versionChoice} disabled={frozen || reconciling} onChange={event => { setVersionId(event.target.value); resetConfirmation(); }}>
         {reconciling && !selectedVersion && <option value={versionChoice}>待确认版本 {versionChoice}</option>}
         {versions.map(version => <option value={version.id} key={version.id}>{versionLabel(version)}</option>)}
       </select></Field>
-      {!locked && <>
+    </div></fieldset>
+    {!locked && <fieldset className="field-group"><legend>归档仓库</legend><div className="field-group-body form-columns">
         <Field label="所有者类型"><select value={ownerType} disabled={frozen} onChange={event => editDestination({ ownerType: event.target.value as Destination["ownerType"] })}>
           <option value="USER">个人账户</option><option value="ORG">组织</option>
         </select></Field>
@@ -145,13 +146,14 @@ function ArchiveForm({ project, versions, archive, busy, send }: {
         <Field label="仓库可见性"><select value={visibility} disabled={frozen} onChange={event => editDestination({ visibility: event.target.value as Destination["visibility"] })}>
           <option value="PRIVATE">私有</option><option value="PUBLIC">公开</option>
         </select></Field>
-      </>}
+    </div></fieldset>}
+    <fieldset className="field-group"><legend>归档授权</legend><div className="field-group-body">
       <Field label="GitHub 归档令牌" help="使用具有目标仓库写入权限的 GitHub 令牌，每次归档单独输入。"><input ref={tokenInput} type="password" autoComplete="off" minLength={8} maxLength={512} required disabled={frozen} /></Field>
-    </div>
-    {publicRepository && <Field label="公开仓库确认" help={"归档内容将公开。请输入「" + repositoryPath + "」确认。"}>
-      <input value={publicConfirmation} onChange={event => setPublicConfirmation(event.target.value)} autoComplete="off" maxLength={142} spellCheck={false} required disabled={frozen} />
-    </Field>}
-    <label className="inline-actions"><input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} disabled={frozen} />我确认归档所选版本</label>
+      {publicRepository && <Field label="公开仓库确认" help={"归档内容将公开。请输入「" + repositoryPath + "」确认。"}>
+        <input value={publicConfirmation} onChange={event => setPublicConfirmation(event.target.value)} autoComplete="off" maxLength={142} spellCheck={false} required disabled={frozen} />
+      </Field>}
+      <label className="inline-actions"><input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} disabled={frozen} />我确认归档所选版本</label>
+    </div></fieldset>
     {reconciling && !selectedVersion && <Problem message="待确认的版本不可用，请重新加载项目。" />}
     <div className="inline-actions"><button className="button primary" type="submit" disabled={frozen || !ready}>{frozen ? "正在归档…" : "归档所选版本"}</button></div>
   </form>;
