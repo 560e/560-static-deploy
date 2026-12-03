@@ -108,4 +108,6 @@ Workers V1 浏览器交互和回滚待复测。EdgeOne、R2、域名、Docker �
 
 - 管理员使用用户名完成本地 Edge 登录，验证旧邮箱与旧密码无法登录。修改前后的用户及工作空间权限一致，旧会话已撤销。已有邮箱用户继续通过接口和浏览器测试。
 - 在隔离 PostgreSQL、Redis 和本地签名的 OIDC 替身验证 S256、令牌签名、nonce、同一浏览器与会话、并行标签页、回调重放和未绑定拒绝。浏览器覆盖绑定、取消、失败提示及密码回退。
-- 五六零账号中心真实 HTTPS discovery 返回预期 issuer、端点和 S256。正式扫码待静态发布应用取得专属客户端与获准的公众号提供方，再分别以已关注与未关注账号验收。 [五六零 SSO 元数据](https://auth.560e.com/.well-known/openid-configuration)
+- 五六零账号中心真实 HTTPS discovery 返回预期 issuer、端点和 S256。 [五六零 SSO 元数据](https://auth.560e.com/.well-known/openid-configuration)
+- 账号中心已登记 `560-static-deploy`、正式微信公众号提供方和本机回调。正式微信适配器 `82b4138` 通过隔离 Go 测试与真实 HTTPS 验证，创作平台和公司中台仍可发起授权。
+- 从本机浏览器点击扫码登录后显示正式公众号二维码，点取消能返回本机管理台并展示取消提示。手机关注、账号绑定和随后扫码登录由用户进行真机验收。
