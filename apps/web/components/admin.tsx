@@ -516,18 +516,15 @@ export function Settings({ workspace, theme, onTheme, siteSettings, globalAdmin 
       ))}
     </div>
   </section>;
-  const columns = siteSettings ? "page-columns" : "page-columns equal-columns";
   return <>
     <Header title="系统设置" description="查看工作空间信息、资源用量并调整显示偏好。" />
-    <div className={columns}>
-      {siteSettings || appearance}
-      <div className="page-column">
-        {siteSettings && appearance}
-        {globalAdmin && <PublishingDomainPanel workspace={workspace} />}
-        <SsoAccountPanel />
-      </div>
-    </div>
-    <div className={columns}>
+    {siteSettings}
+    {globalAdmin ? <div className="page-columns equal-columns panel-row">
+      {appearance}
+      <PublishingDomainPanel workspace={workspace} />
+    </div> : appearance}
+    <SsoAccountPanel />
+    <div className="page-columns equal-columns panel-row">
       <section className="panel form-panel" aria-label="工作空间">
         <SectionHead title="工作空间" action={<ShieldCheck size={20} aria-hidden="true" />} />
         <dl className="admin-facts">

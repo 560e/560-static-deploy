@@ -76,8 +76,84 @@ for (const width of [1440, 390]) {
     const site = page.getByRole('region', { name: '站点设置' });
     await expect(site.getByRole('group', { name: '站点标识' }).getByLabel('站点标题')).toHaveValue('静态发布');
     await expect(site.getByRole('group', { name: '站点图标' }).getByLabel('选择文件')).toBeVisible();
-    await expectAligned(site, page.getByRole('region', { name: '外观' }), width > 1000);
+    await expectAligned(page.getByRole('region', { name: '外观' }),
+      page.getByRole('region', { name: '统一发布域名' }), width > 1000);
     expect(await page.locator('main').evaluate(element => element.scrollWidth)).toBeLessThanOrEqual(width);
+  });
+}
+
+for (const width of [1440, 390]) {
+  test('settings operations use the same edges and keep dense audit rows at ' + width + 'px', async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await stubWorkspace(page);
+    await page.route('**/api/v1/audit-logs?*', route => route.fulfill({ json: { items: [
+      { id: 'audit-1', action: 'account.sync', requestId: 'a'.repeat(72), createdAt: '2026-12-03T07:13:00Z' },
+      { id: 'audit-2', action: 'project.settings.updated', requestId: 'audit-fixture', createdAt: '2026-12-03T07:12:00Z' },
+    ] } }));
+    await page.route('**/api/v1/provider-accounts', route => route.fulfill({ json: { items: [
+      { id: 'quota-account', name: '账目验收账户', provider: 'cloudflare-workers' },
+    ] } }));
+
+    await page.goto('/settings');
+    const panels = ['服务状态', '托管账户配额', '项目举报', '近期操作日志'].map(name =>
+      page.getByRole('region', { name, exact: true }));
+    const edges = [];
+    for (const panel of panels) {
+      await expect(panel).toBeVisible();
+      edges.push((await panel.boundingBox())!);
+    }
+    for (const [index, box] of edges.entries()) {
+      expect(box.x).toBe(edges[0].x);
+      expect(box.width).toBe(edges[0].width);
+      if (index > 0) expect(box.y).toBeGreaterThanOrEqual(edges[index - 1].y + edges[index - 1].height);
+    }
+
+    const workspacePanel = page.getByRole('region', { name: '工作空间', exact: true });
+    const usagePanel = page.getByRole('region', { name: '资源用量', exact: true });
+    const [workspace, usage] = await Promise.all([workspacePanel.boundingBox(), usagePanel.boundingBox()]);
+    if (width > 1000) {
+      expect(workspace!.width).toBe(usage!.width);
+      expect(workspace!.y).toBe(usage!.y);
+      expect(workspace!.height).toBe(usage!.height);
+      const [workspaceRows, usageRows] = await Promise.all([
+        workspacePanel.locator('dl > div').all(), usagePanel.locator('dl > div').all(),
+      ]);
+      expect(workspaceRows).toHaveLength(3);
+      expect(usageRows).toHaveLength(3);
+      for (const [index, row] of workspaceRows.entries()) {
+        const [left, right] = await Promise.all([row.boundingBox(), usageRows[index].boundingBox()]);
+        expect(left!.y).toBe(right!.y);
+        expect(left!.height).toBe(right!.height);
+      }
+    }
+
+    const row = panels[3].getByRole('row').filter({ hasText: 'project.settings.updated' });
+    const cells = await row.getByRole('cell').all();
+    expect(cells).toHaveLength(3);
+    if (width > 620) {
+      const [action, time, request] = await Promise.all(cells.map(cell => cell.boundingBox()));
+      expect(action!.y).toBe(time!.y);
+      expect(time!.y).toBe(request!.y);
+      expect((await row.boundingBox())!.height).toBeLessThanOrEqual(38);
+    }
+
+    const accountPicker = panels[1].locator('select[name=accountId]');
+    const metricPicker = panels[1].locator('select[name=metric]');
+    await accountPicker.selectOption('quota-account', { timeout: 5000 });
+    await expect(metricPicker).toBeVisible();
+    const account = (await accountPicker.boundingBox())!;
+    const metric = (await metricPicker.boundingBox())!;
+    const used = (await panels[1].locator('input[name=used]').boundingBox())!;
+    const observed = (await panels[1].locator('input[name=observedAt]').boundingBox())!;
+    if (width > 620) {
+      expect(account.y).toBe(metric.y);
+      expect(used.y).toBe(observed.y);
+      expect(used.height).toBe(observed.height);
+    } else {
+      expect(metric.y).toBeGreaterThanOrEqual(account.y + account.height);
+      expect(observed.y).toBeGreaterThanOrEqual(used.y + used.height);
+    }
+    expect(await page.locator('main').evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
   });
 }
 

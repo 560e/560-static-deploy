@@ -28,14 +28,14 @@ export function SiteSettingsPanel({ settings, error, reload, onSaved }: {
   return <section className="panel form-panel site-settings-panel" aria-label="站点设置">
     <SectionHead title="站点设置" description="登录页和管理台共用这些设置。" action={<Globe2 size={20} aria-hidden="true" />} />
     <Problem message={error} retry={reload} />
-    {settings ? <>
+    {settings ? <div className="site-settings-body">
       <SiteSettingsForm settings={settings} onSaved={onSaved} />
       <div className="site-asset-list section-divider" role="group" aria-label="品牌素材">
         <h3>品牌素材</h3>
         <SiteAssetSettings kind="logo" url={settings.logoUrl} onSaved={onSaved} />
         <SiteAssetSettings kind="icon" url={settings.iconUrl} onSaved={onSaved} />
       </div>
-    </> : !error && <Loading label="正在读取站点设置" />}
+    </div> : !error && <Loading label="正在读取站点设置" />}
   </section>;
 }
 

@@ -55,23 +55,19 @@ export function Dashboard({ workspace }: { workspace: Workspace }) {
         <ChevronRight size={15} aria-hidden="true" />
       </Link></li>)}
     </ul>
-    <div className="page-columns">
-      <div className="page-column">
-        <section className="panel dash-panel dashboard-trend"><SectionHead title="发布趋势" description="近 7 天的发布任务" action={<span className="chart-legend"><i />已验证<i />其他发布</span>} />
-          {recent ? <ReleaseTrend data={recent} /> : result.loading ? <Loading /> : <Empty title="发布趋势暂不可用" icon={Activity} />}
-        </section>
-        <section className="panel dash-panel dashboard-recent"><SectionHead title="近期发布" action={<TextLink href="/deployments">查看发布记录</TextLink>} />
-          {recent?.length ? <DeploymentTable deployments={recent.slice(0, 5)} projects={projects} /> : result.loading ? <Loading /> : <Empty title={recent ? "暂无发布记录" : "发布记录暂不可用"} icon={Activity} />}
-        </section>
-      </div>
-      <div className="page-column">
-        <section className="panel dash-panel dashboard-projects"><SectionHead title="项目速览" action={<TextLink href="/projects">全部项目</TextLink>} />
-          {projects?.length ? <div className="compact-list">{projects.slice(0, 4).map(project => <Link key={project.id} href={"/projects/" + project.id}><span className="item-icon"><Folder size={18} /></span><span><strong>{project.name}</strong><small>{project.slug}</small></span><ChevronRight size={16} /></Link>)}</div> :
-            result.loading ? <Loading /> : <Empty title={projects ? "暂无项目" : "项目列表暂不可用"} description={projects && "创建发布后，项目会显示在这里。"} icon={Folder} />}
-        </section>
-        <ProviderUsage key={workspace.id} workspace={workspace} />
-      </div>
+    <div className="page-columns panel-row">
+      <section className="panel dash-panel dashboard-trend"><SectionHead title="发布趋势" description="近 7 天的发布任务" action={<span className="chart-legend"><i />已验证<i />其他发布</span>} />
+        {recent ? <ReleaseTrend data={recent} /> : result.loading ? <Loading /> : <Empty title="发布趋势暂不可用" icon={Activity} />}
+      </section>
+      <section className="panel dash-panel dashboard-projects"><SectionHead title="项目速览" action={<TextLink href="/projects">全部项目</TextLink>} />
+        {projects?.length ? <div className="compact-list">{projects.slice(0, 4).map(project => <Link key={project.id} href={"/projects/" + project.id}><span className="item-icon"><Folder size={18} /></span><span><strong>{project.name}</strong><small>{project.slug}</small></span><ChevronRight size={16} /></Link>)}</div> :
+          result.loading ? <Loading /> : <Empty title={projects ? "暂无项目" : "项目列表暂不可用"} description={projects && "创建发布后，项目会显示在这里。"} icon={Folder} />}
+      </section>
     </div>
+    <section className="panel dash-panel dashboard-recent"><SectionHead title="近期发布" action={<TextLink href="/deployments">查看发布记录</TextLink>} />
+      {recent?.length ? <DeploymentTable deployments={recent.slice(0, 5)} projects={projects} /> : result.loading ? <Loading /> : <Empty title={recent ? "暂无发布记录" : "发布记录暂不可用"} icon={Activity} />}
+    </section>
+    <ProviderUsage key={workspace.id} workspace={workspace} />
   </div>;
 }
 
