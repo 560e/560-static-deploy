@@ -1,10 +1,9 @@
 import type { Request, Response } from 'express';
-import { z } from 'zod';
 import { createDatabase, Prisma, type PrismaClient } from '@560/database';
 import { loadCipher, tokenHash, passwordHash, passwordMatches, opaqueToken, hasPermission, type Role, type Scope } from '@560/security';
 import { createStorage } from '@560/storage';
 import { redisConnection } from '@560/deployments';
-import { ApiError, email, missing, parse, safePassword, uuid } from './common.ts';
+import { ApiError, email, loginInput, missing, parse, safePassword, uuid } from './common.ts';
 
 export const APP = Symbol('api context');
 const sessionCookie = 'deploy560_session';
@@ -66,13 +65,16 @@ export class ApiContext {
 
   async signIn(request: Request, response: Response, body: unknown) {
     this.csrf(request);
-    const data = parse(z.object({ email, password: z.string().min(1).max(128) }), body);
+    const data = parse(loginInput, body);
+    const identifier = 'email' in data ? data.email : data.username;
     await this.throttle('login:' + (request.ip ?? 'unknown'), 120, 900);
-    await this.throttle('login:' + (request.ip ?? 'unknown') + ':' + data.email, 8, 900);
-    const user = await this.db.user.findUnique({ where: { email: data.email } });
+    await this.throttle('login:' + (request.ip ?? 'unknown') + ':' + identifier, 8, 900);
+    const user = await this.db.user.findFirst({
+      where: 'email' in data ? { email: data.email, username: null } : { username: data.username },
+    });
     this.dummyDigest ??= passwordHash(opaqueToken());
     const valid = await passwordMatches(user?.passwordHash ?? await this.dummyDigest, data.password);
-    if (!user?.active || !valid) throw new ApiError(401, 'INVALID_LOGIN', '邮箱或密码错误');
+    if (!user?.active || !valid) throw new ApiError(401, 'INVALID_LOGIN', '账号或密码错误');
     const token = opaqueToken('ds_');
     await this.db.userSession.create({ data: { userId: user.id, digest: tokenHash(token), expiresAt: new Date(Date.now() + sessionAgeMs) } });
     response.cookie(sessionCookie, token, { httpOnly: true, secure: this.publicOrigin.protocol === 'https:', sameSite: 'lax', path: '/', maxAge: sessionAgeMs });

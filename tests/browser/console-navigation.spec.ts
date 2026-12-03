@@ -14,6 +14,19 @@ async function openProjects(page: Page, signedIn = () => true) {
   await expect(page.getByRole('heading', { name: '项目', exact: true })).toBeVisible();
 }
 
+test('the login form submits a username without requiring an email address', async ({ page }) => {
+  await page.route('**/api/v1/auth/session', route => route.fulfill({ status: 401 }));
+  await page.route('**/api/v1/auth/login', route => route.fulfill({ json: session }));
+  await page.route('**/api/v1/projects', route => route.fulfill({ json: { items: [] } }));
+  await page.goto('/projects');
+  await page.getByLabel('邮箱').fill('fixture-admin');
+  await page.getByLabel('密码').fill('fixture-password');
+  const signIn = page.waitForRequest('**/api/v1/auth/login', { timeout: 5000 });
+  await page.getByRole('button', { name: '登录', exact: true }).click();
+  expect((await signIn).postDataJSON()).toMatchObject({ username: 'fixture-admin' });
+  await expect(page.getByRole('heading', { name: '项目', exact: true })).toBeVisible();
+});
+
 test('mobile navigation exposes the active route and returns keyboard focus when the menu closes', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await openProjects(page);

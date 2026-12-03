@@ -1,6 +1,7 @@
 import type { OpenAPIObject } from '@nestjs/swagger';
 import { z } from 'zod';
 import { limits } from '@560/validation';
+import { loginInput } from './common.ts';
 import { providerAccountCreateRequest, providerAccountUpdateRequest } from './project-accounts.controller.ts';
 import { githubSourceInput } from './github-source.ts';
 import { githubArchiveInput } from './github-archive.ts';
@@ -15,7 +16,7 @@ const id = z.uuid();
 const routing = z.enum(['STATIC', 'SPA']);
 const backendPath = '/projects/{id}/backend';
 const bodySchemas: { method: 'post' | 'patch' | 'put'; path: string; schema: z.ZodType }[] = [
-  { method: 'post', path: '/auth/login', schema: z.object({ email: z.email(), password: z.string().min(1).max(128) }) },
+  { method: 'post', path: '/auth/login', schema: loginInput },
   { method: 'post', path: '/projects', schema: z.object({
     name: z.string().min(1).max(120), slug: z.string().min(1).max(49), description: z.string().optional(), routing: routing.optional(),
     tags: z.array(z.string()).optional(), categoryId: id.nullable().optional(),

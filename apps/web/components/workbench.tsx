@@ -8,6 +8,7 @@ import { Activity, ArrowRight, ArrowUpRight, BookOpen, Boxes, ChevronDown, Chevr
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
+import { loginNamePattern } from "../../../packages/security/src/login-name";
 import { siteSettingsPath, type SiteSettings } from "../../../packages/site-settings";
 import { api, ApiError, errorText, useResource } from "../lib/api";
 import type { Session } from "../lib/models";
@@ -49,17 +50,20 @@ const siteSettingsKey = ["site-settings"] as const;
 const emptyFavicon = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNgYAAAAAMAASsJTYQAAAAASUVORK5CYII=";
 
 const credentials = z.object({
-  email: z.string().trim().pipe(z.email({ error: "请输入有效的邮箱地址。" }).max(200)),
+  account: z.string().trim().pipe(z.union([z.email().max(200), z.string().regex(loginNamePattern)], {
+    error: "请输入有效的邮箱或用户名。",
+  })),
   password: z.string().min(1, "请输入密码。").max(128, "密码最多 128 个字符。"),
 });
 
 function Login({ settings, onSuccess }: { settings: SiteSettings; onSuccess(session: Session): void }) {
   const { register, handleSubmit, setError, formState: { errors, isSubmitting } } = useForm<z.input<typeof credentials>, unknown, z.output<typeof credentials>>({
     resolver: zodResolver(credentials),
-    defaultValues: { email: "", password: "" },
+    defaultValues: { account: "", password: "" },
   });
-  const submit = handleSubmit(async values => {
-    try { onSuccess(await api<Session>("/auth/login", undefined, { body: values })); }
+  const submit = handleSubmit(async ({ account, password }) => {
+    const body = account.includes("@") ? { email: account, password } : { username: account, password };
+    try { onSuccess(await api<Session>("/auth/login", undefined, { body })); }
     catch (error) { setError("root.server", { message: errorText(error) }); }
   });
   return <main className="login">
@@ -72,11 +76,11 @@ function Login({ settings, onSuccess }: { settings: SiteSettings; onSuccess(sess
           <fieldset className="field-group">
             <legend>工作台账号</legend>
             <div className="field-group-body">
-              <Field label="邮箱"><input type="email" required aria-invalid={Boolean(errors.email)} autoComplete="username" placeholder="name@example.com" {...register("email")} /></Field>
+              <Field label="邮箱或用户名"><input required aria-invalid={Boolean(errors.account)} autoComplete="username" autoCapitalize="none" spellCheck={false} placeholder="输入邮箱或用户名" {...register("account")} /></Field>
               <Field label="密码"><input type="password" required aria-invalid={Boolean(errors.password)} autoComplete="current-password" placeholder="输入密码" {...register("password")} /></Field>
             </div>
           </fieldset>
-          <Problem message={errors.email?.message ?? errors.password?.message ?? errors.root?.server?.message} />
+          <Problem message={errors.account?.message ?? errors.password?.message ?? errors.root?.server?.message} />
           <Button variant="primary" type="submit" className="login-submit" disabled={isSubmitting}>{isSubmitting ? "登录中…" : "登录"}<ArrowRight size={17} /></Button>
         </form>
       </div>

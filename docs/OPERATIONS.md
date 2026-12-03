@@ -15,6 +15,8 @@
 | `STORAGE_DRIVER`、`STORAGE_ROOT` | 本地文件模式使用 API 与 Worker 共享的专用数据卷或目录 |
 | `S3_ENDPOINT`、`S3_REGION`、`S3_BUCKET`、`S3_ACCESS_KEY_ID`、`S3_SECRET_ACCESS_KEY` | 私有 R2 或 S3 兼容存储。R2 区域通常为 `auto` |
 
+用户配置了用户名后，使用用户名登录，邮箱仍用于标识工作空间成员。用户名登录接受大小写输入。未配置用户名的用户通过邮箱登录。
+
 应用密钥和数据库密码通过机密管理注入。用 `node -e "console.log(require('node:crypto').randomBytes(32).toString('base64'))"` 生成独立的应用密钥并保存到机密存储。Compose 的 `POSTGRES_PASSWORD` 用于连接 URL，使用密码管理器生成的 URL 安全随机字符串，例如 64 位十六进制。限制环境文件的读取权限和 Docker 管理权限。Provider 的实际 Token 通过管理界面的托管账户表单配置。
 
 升级应用密钥时，将新密钥设为当前版本，把旧密钥按版本保留在 `APP_PREVIOUS_KEYS`，并重启 API 和 Worker。以相同配置执行 `pnpm keys:rotate`，凭证和签名密钥会逐批重加密。核对备份仍能使用对应旧密钥恢复后，再从运行环境移除旧密钥。

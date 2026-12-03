@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, expect, test, vi } from 'vitest';
 import type { HostingProvider } from '../packages/provider-sdk/src/index.ts';
 import { createDatabase } from '../packages/database/src/index.ts';
+import { passwordHash } from '../packages/security/src/index.ts';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -75,6 +76,35 @@ afterAll(async () => {
     await Promise.race([exit, sleep(2000)]);
   }
   if (storage) await rm(storage, { recursive: true, force: true });
+});
+
+test.skipIf(!enabled)('a username replaces the email as the login for the same user', async () => {
+  const db = createDatabase(database);
+  const username = 'fixture-admin-' + unique();
+  const email = username + '@deploy.test';
+  const password = 'fixture-user-password';
+  let userId: string | undefined;
+  try {
+    const user = await db.user.create({
+      data: { email, username, name: 'Username fixture', passwordHash: await passwordHash(password), globalAdmin: true },
+    });
+    userId = user.id;
+    const login = await call('/auth/login', { method: 'POST', body: { username: ' ' + username.toUpperCase() + ' ', password } });
+    expect(login.response.status).toBe(201);
+    expect(login.data.user).toMatchObject({ id: user.id, email, globalAdmin: true });
+    expect(login.response.headers.get('set-cookie')).toContain('HttpOnly');
+    for (const body of [{ email, password }, { username, password: 'wrong-password' }]) {
+      const denied = await call('/auth/login', { method: 'POST', body });
+      expect(denied.response.status).toBe(401);
+      expect(denied.data.code).toBe('INVALID_LOGIN');
+    }
+  } finally {
+    if (userId) {
+      await db.userSession.deleteMany({ where: { userId } });
+      await db.user.delete({ where: { id: userId } });
+    }
+    await db.$disconnect();
+  }
 });
 
 test.skipIf(!enabled)('backend association routes are documented and scoped to project readers and writers', async () => {
