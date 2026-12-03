@@ -23,6 +23,7 @@ import { ProjectBackendController } from './project-backend.controller.ts';
 import { ProjectMigrationsController } from './project-migrations.controller.ts';
 import { PlatformOperationsController } from './platform-operations.controller.ts';
 import { SsoController } from './sso.controller.ts';
+import { WorkspaceBackupsController } from './workspace-backup.controller.ts';
 import { startGitHubPolling } from './github-source.ts';
 
 @Catch()
@@ -76,7 +77,7 @@ async function start() {
   @Module({
     providers: [{ provide: APP, useValue: ctx }],
     controllers: [ProjectAccountsController, ArtifactsController, DeploymentsController, ManagementController, SiteSettingsController,
-      GitHubSourceController, GitHubArchiveController, ProjectBackendController, ProjectMigrationsController, PlatformOperationsController, SsoController],
+      GitHubSourceController, GitHubArchiveController, ProjectBackendController, ProjectMigrationsController, PlatformOperationsController, SsoController, WorkspaceBackupsController],
   })
   class AppModule {}
 

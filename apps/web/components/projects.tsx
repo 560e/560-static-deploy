@@ -3,15 +3,17 @@
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Activity, Archive, ArrowLeft, ArrowRight, Boxes, CheckCircle2, ChevronRight, Cloud, Download, Flag, Folder, Globe2, HardDrive, Layers3, LayoutGrid, List, Plus, Rocket, Search, Trash2, X } from "lucide-react";
+import { Activity, Archive, ArrowLeft, ArrowRight, Boxes, CheckCircle2, ChevronRight, CircleMinus, CircleX, Clock3, Cloud, CloudOff, Download, Flag, Folder, Globe2, HardDrive, Layers3, LayoutGrid, List, Plus, RefreshCw, Rocket, Search, Trash2, TriangleAlert, X } from "lucide-react";
 import { type FormEvent, useCallback, useId, useState } from "react";
-import { api, downloadVersion, errorText, items, useResource } from "../lib/api";
-import { canAdmin, canWrite, defaultProjectType, formatBytes, formatDate, providerNames, webUrl, type Deployment, type Domain, type Project, type Stats, type Target, type Version, type Workspace } from "../lib/models";
+import { api, downloadVersion, errorText, items, useDeploymentUpdates, useResource } from "../lib/api";
+import { canAdmin, canWrite, defaultProjectType, deploymentActive, formatBytes, formatDate, providerNames, webUrl, type Deployment, type Domain, type Project, type Stats, type Target, type Version, type Workspace } from "../lib/models";
+import { projectReleaseStatus } from "../lib/project-release-status";
 import { DeploymentTable } from "./deployments";
 import { GitHubSource } from "./github-source";
 import { ProjectBackendPanel } from "./project-backend";
 import { ProjectMigration } from "./project-migration";
 import { ProviderUsage } from "./provider-usage";
+import { WorkspaceBackup } from "./workspace-backup";
 import { Empty, External, Field, Go, Header, Loading, NewRelease, Problem, ProviderLabel, ProviderMark, SectionHead, Status, TextLink } from "./ui";
 
 const ReleaseTrend = dynamic(() => import("./release-trend"), { ssr: false, loading: () => <div className="chart"><Loading /></div> });
@@ -82,12 +84,34 @@ function ProjectCover({ source, placeholder = false }: { source?: string | null;
     onError={() => setUnavailable(url)} />;
 }
 
+const projectReleaseLabels = {
+  success: { label: "发布成功", icon: CheckCircle2, tone: "success" },
+  failed: { label: "发布失败", icon: CircleX, tone: "danger" },
+  unknown: { label: "状态待确认", icon: TriangleAlert, tone: "warning" },
+  reconciling: { label: "自动核对中", icon: RefreshCw, tone: "info" },
+  verifying: { label: "验证中", icon: Clock3, tone: "info" },
+  publishing: { label: "处理中", icon: Clock3, tone: "info" },
+  canceled: { label: "已取消", icon: CircleMinus, tone: "neutral" },
+  removed: { label: "托管已移除", icon: CloudOff, tone: "neutral" },
+  unpublished: { label: "未发布", icon: Cloud, tone: "neutral" },
+};
+
+function ProjectReleaseIndicator({ project }: { project: Project }) {
+  const { label, icon: Icon, tone } = projectReleaseLabels[projectReleaseStatus(project.targets)];
+  return <span className={"status " + tone}><Icon size={14} aria-hidden="true" />{label}</span>;
+}
+
 export function Projects({ workspace }: { workspace: Workspace }) {
   const load = useCallback((signal: AbortSignal) => items<Project>("/projects", workspace.id, signal), [workspace.id]);
   const { data, error, loading, reload } = useResource(["projects", workspace.id], load);
+  useDeploymentUpdates(workspace.id, reload, Boolean(data?.some(project => project.targets?.some(target => {
+    const latest = target.deployments?.[0];
+    return latest && deploymentActive(latest);
+  }))));
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("active");
   const [view, setView] = useState<"cards" | "list">("cards");
+  const [showBackup, setShowBackup] = useState(false);
   const projects = data?.filter(project => {
     const scope = filter === "all" || Boolean(project.archivedAt) === (filter === "archived");
     const search = [project.name, project.slug, project.description, project.projectType ?? defaultProjectType, ...(project.tags ?? [])]
@@ -95,7 +119,11 @@ export function Projects({ workspace }: { workspace: Workspace }) {
     return scope && search;
   });
   return <div className="page-column project-catalog">
-    <Header title="项目" actions={canWrite(workspace) && <><Go href="/projects/new"><Plus size={17} />新建项目</Go><NewRelease /></>} />
+    <Header title="项目" actions={canWrite(workspace) && <>
+      {canAdmin(workspace) && <button type="button" className="button secondary" aria-expanded={showBackup} onClick={() => setShowBackup(!showBackup)}>导入导出</button>}
+      <Go href="/projects/new"><Plus size={17} />新建项目</Go><NewRelease />
+    </>} />
+    {showBackup && canAdmin(workspace) && <WorkspaceBackup key={workspace.id} workspace={workspace} kind="projects" onImported={reload} onClose={() => setShowBackup(false)} />}
     <div className="panel toolbar project-catalog-toolbar">
       <label className="search"><Search size={17} /><input type="search" aria-label="搜索项目" placeholder="搜索项目名称或标识" value={query} onChange={event => setQuery(event.target.value)} /></label>
       <select className="select-control" aria-label="项目状态" value={filter} onChange={event => setFilter(event.target.value)}><option value="active">当前项目</option><option value="archived">已归档</option><option value="all">全部项目</option></select>
@@ -113,7 +141,7 @@ export function Projects({ workspace }: { workspace: Workspace }) {
           <span>{project.projectType ?? defaultProjectType}<span aria-hidden="true"> · </span>{project.routing === "SPA" ? "SPA 路由" : "静态路由"}</span>
           {(project.updatedAt ?? project.createdAt) && <time dateTime={project.updatedAt ?? project.createdAt}>{formatDate(project.updatedAt ?? project.createdAt)}</time>}
         </div>
-        <div className="project-catalog-state">{project.archivedAt && <Status value="ARCHIVED" />}<ChevronRight size={17} aria-hidden="true" /></div>
+        <div className="project-catalog-state"><ProjectReleaseIndicator project={project} />{project.archivedAt && <Status value="ARCHIVED" />}<ChevronRight size={17} aria-hidden="true" /></div>
       </Link>
     </li>)}</ul> : loading ? <Loading /> : data && <section className="panel"><Empty title={query || filter !== "active" ? "没有匹配的项目" : "暂无项目"} description={query ? "调整搜索词或项目状态后重试。" : undefined} action={!query && filter === "active" && canWrite(workspace) && <Go href="/projects/new" kind="primary"><Plus size={17} />新建项目</Go>} icon={Folder} /></section>}
   </div>;
@@ -330,12 +358,14 @@ export function ProjectDetail({ workspace, id }: { workspace: Workspace; id: str
     return { project, targets, versions, deployments: deployments.filter(value => (value.projectId ?? value.project?.id) === id) };
   }, [workspace.id, id, path]);
   const { data, error, loading, reload } = useResource(["project-detail", workspace.id, id], load);
+  useDeploymentUpdates(workspace.id, reload, Boolean(data?.deployments.some(deploymentActive)));
   const requestedTab = useSearchParams().get("tab");
   const [tab, setTab] = useState(requestedTab === "backend" ? "backend" : "overview");
   const [failure, setFailure] = useState("");
   const [busy, setBusy] = useState("");
   const [historyTarget, setHistoryTarget] = useState("");
   const [reported, setReported] = useState(false);
+  const [showBackup, setShowBackup] = useState(false);
   const tabId = useId();
   const activeHistory = data?.targets.find(target => target.id === historyTarget);
   const tabs = [{ id: "overview", label: "概览" }, { id: "versions", label: "版本" }, { id: "deployments", label: "发布记录" }, { id: "domains", label: "域名" }, { id: "github", label: "GitHub" }, { id: "backend", label: "外部后端" }, { id: "migrations", label: "跨平台迁移" }, { id: "settings", label: "设置" }, { id: "report", label: "举报" }];
@@ -359,7 +389,12 @@ export function ProjectDetail({ workspace, id }: { workspace: Workspace; id: str
   }
   return <div className="page-column project-detail">
     <Header title={project.name} description={project.description ?? undefined} eyebrow={<Link className="back-link" href="/projects"><ArrowLeft size={15} />所有项目</Link>}
-      actions={(project.archivedAt || writable) && <>{project.archivedAt && <Status value="ARCHIVED" />}{writable && <NewRelease href={release} />}</>} />
+      actions={(project.archivedAt || writable || canAdmin(workspace)) && <>
+        {project.archivedAt && <Status value="ARCHIVED" />}
+        {canAdmin(workspace) && <button type="button" className="button secondary" aria-expanded={showBackup} onClick={() => setShowBackup(!showBackup)}>导出项目</button>}
+        {writable && <NewRelease href={release} />}
+      </>} />
+    {showBackup && canAdmin(workspace) && <WorkspaceBackup key={workspace.id + ":" + project.id} workspace={workspace} kind="projects" projectId={project.id} onClose={() => setShowBackup(false)} />}
     <div className="tabs project-tabs" role="tablist" aria-label="项目详情">{tabs.map((value, index) => <button type="button" key={value.id} id={tabId + value.id} role="tab"
       tabIndex={tab === value.id ? 0 : -1} aria-selected={tab === value.id} aria-controls={tab === value.id ? tabId + "-panel" : undefined} onClick={() => selectTab(value.id)}
       onKeyDown={event => {

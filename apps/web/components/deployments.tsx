@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { Activity, ArrowLeft, ArrowUpRight, CheckCircle2, Clock3, Copy, Download, FileTerminal, LoaderCircle, Radio, RefreshCw, RotateCcw, Search, TimerReset, TriangleAlert } from "lucide-react";
 import { useCallback, useState } from "react";
 import { api, errorText, items, useDeploymentUpdates, useResource } from "../lib/api";
-import { canWrite, formatDate, providerNames, succeeded, terminal, webUrl, type Batch, type Deployment, type DeploymentLog, type Project, type Target, type Workspace } from "../lib/models";
+import { canWrite, deploymentActive, deploymentStatus, formatDate, providerNames, succeeded, webUrl, type Batch, type Deployment, type DeploymentLog, type Project, type Target, type Workspace } from "../lib/models";
 import { Empty, External, Go, Header, Loading, NewRelease, Problem, ProviderLabel, SectionHead, Status } from "./ui";
 
 const releaseFilters = [
@@ -18,7 +18,7 @@ type ReleaseFilter = typeof releaseFilters[number]["value"];
 
 function releaseGroup(deployment: Deployment) {
   if (succeeded(deployment.status)) return "succeeded";
-  return terminal(deployment.status) ? "attention" : "active";
+  return deploymentActive(deployment) ? "active" : "attention";
 }
 
 function releaseCounts(deployments: Deployment[]) {
@@ -40,7 +40,7 @@ export function DeploymentTable({ deployments, projects, byTarget = false, targe
         {byTarget && target?.name && targetId && <small>目标编号 <code>{targetId}</code></small>}
         <small>{deploy.version?.number ? "v" + deploy.version.number : deploy.versionId ? <>版本编号 <code>{deploy.versionId}</code></> : "—"}</small>
         <small className="release-table-compact">{provider && name !== providerNames[provider] && <>{providerNames[provider]} · </>}{formatDate(deploy.createdAt)}</small></td>
-        <td><ProviderLabel provider={provider} /></td><td><Status value={deploy.status} /></td><td className="nowrap muted">{formatDate(deploy.createdAt)}</td><td><Link className="icon-button" href={"/deployments/" + deploy.id} aria-label={"查看 " + name + " 发布详情"}><ArrowUpRight size={17} /></Link></td>
+        <td><ProviderLabel provider={provider} /></td><td><Status value={deploymentStatus(deploy)} /></td><td className="nowrap muted">{formatDate(deploy.createdAt)}</td><td><Link className="icon-button" href={"/deployments/" + deploy.id} aria-label={"查看 " + name + " 发布详情"}><ArrowUpRight size={17} /></Link></td>
       </tr>;
     })}</tbody>
   </table></div>;
@@ -55,7 +55,7 @@ export function Deployments({ workspace }: { workspace: Workspace }) {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<ReleaseFilter>("all");
   const [provider, setProvider] = useState("all");
-  const isRunning = result.data?.deployments.some(value => !terminal(value.status)) ?? false;
+  const isRunning = result.data?.deployments.some(deploymentActive) ?? false;
   useDeploymentUpdates(workspace.id, result.reload, isRunning);
   const searchTerm = query.trim().toLowerCase();
   const matches = result.data?.deployments.filter(deployment => {
@@ -146,7 +146,7 @@ export function ReleaseDetail({ workspace, id }: { workspace: Workspace; id: str
   const [logCopy, setLogCopy] = useState<"copied" | "failed">();
   const current = result.data?.deployment;
   const logs = result.data?.logs ?? [];
-  const live = Boolean(current && (!terminal(current.status) || (current.status === "UNKNOWN" && current.finishedAt === null)));
+  const live = Boolean(current && deploymentActive(current));
   useDeploymentUpdates(workspace.id, result.reload, live, id);
   async function act(name: "retry" | "rollback" | "sync") {
     setFailure(""); setNotice(""); setBusy(name);
@@ -204,7 +204,7 @@ export function ReleaseDetail({ workspace, id }: { workspace: Workspace; id: str
         <section className="panel release-summary">
           <div className="release-summary-top">
             <span className={"release-state-icon " + (isSuccessful ? "good" : live ? "live" : needsReconcile ? "warning" : "neutral")}>{isSuccessful ? <CheckCircle2 size={27} /> : live ? <LoaderCircle size={27} className="spin" /> : needsReconcile ? <Clock3 size={27} /> : <TriangleAlert size={27} />}</span>
-            <div><Status value={current.status} /><h2>{isSuccessful ? "发布已验证" : live ? "发布任务处理中" : needsReconcile ? "等待远程状态核对" : "任务已结束"}</h2>
+            <div><Status value={deploymentStatus(current)} /><h2>{isSuccessful ? "发布已验证" : live && needsReconcile ? "后台正在自动核对" : live ? "发布任务处理中" : needsReconcile ? "等待远程状态核对" : "任务已结束"}</h2>
               {(current.errorMessage || live) && <p>{current.errorMessage ?? "状态与日志会自动刷新。"}</p>}{current.errorCode && <code>{current.errorCode}</code>}</div>
           </div>
           {(askSync || askRetry) && <div className="inline-actions">
@@ -230,6 +230,7 @@ export function ReleaseDetail({ workspace, id }: { workspace: Workspace; id: str
             <div><dt>托管平台</dt><dd><ProviderLabel provider={current.provider ?? current.target?.provider} /></dd></div>
             {(current.target?.name || current.targetId) && <div><dt>托管目标</dt><dd>{current.target?.name ?? <code>{current.targetId}</code>}</dd></div>}
             {current.mode && <div><dt>发布模式</dt><dd>{current.mode === "PREVIEW" ? "预览发布" : current.mode === "PRODUCTION" ? "正式发布" : current.mode}</dd></div>}
+            {current.actualMode && current.actualMode !== current.mode && <div><dt>托管平台实际环境</dt><dd>{current.actualMode === "PRODUCTION" ? "正式环境" : "预览环境"}</dd></div>}
             <div><dt>{current.previewUrl ? "预览地址" : "公开地址"}</dt><dd>{address ? <>
               <span className="release-address">{new URL(address).hostname}</span><External url={address}>访问站点</External>
             </> : "—"}</dd></div>

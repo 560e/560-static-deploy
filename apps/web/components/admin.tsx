@@ -8,6 +8,7 @@ import { api, errorText, items, useResource } from "../lib/api";
 import { canAdmin, formatBytes, formatDate, providerNames, roleNames, type Account, type ApiToken, type Member, type Provider, type ProviderId, type Stats, type Workspace } from "../lib/models";
 import { SsoAccountPanel } from "./sso";
 import { Empty, Field, Header, Loading, Problem, ProviderMark, SectionHead, Status } from "./ui";
+import { WorkspaceBackup } from "./workspace-backup";
 
 function accountIdField(provider: ProviderId) {
   return provider === "vercel" ? {
@@ -35,6 +36,7 @@ export function Accounts({ workspace }: { workspace: Workspace }) {
   }, [id]);
   const result = useResource(["account-management", id], load);
   const [show, setShow] = useState(false);
+  const [showBackup, setShowBackup] = useState(false);
   const [provider, setProvider] = useState<ProviderId>("cloudflare-workers");
   const [active, setActive] = useState<{ id: string; mode: "view" | "edit" } | null>(null);
   const [failure, setFailure] = useState("");
@@ -99,7 +101,11 @@ export function Accounts({ workspace }: { workspace: Workspace }) {
   }
 
   return <>
-    <Header title="托管账户" description="连接并验证静态站点发布所用的服务账户。" actions={writable && <button className="button primary" disabled={Boolean(busy)} onClick={() => { setShow(!show); setActive(null); setFailure(""); setSuccess(""); }}><Plus size={17} />连接账户</button>} />
+    <Header title="托管账户" description="连接并验证静态站点发布所用的服务账户。" actions={writable && <>
+      <button type="button" className="button secondary" aria-expanded={showBackup} onClick={() => setShowBackup(!showBackup)}>导入导出</button>
+      <button type="button" className="button primary" disabled={Boolean(busy)} onClick={() => { setShow(!show); setActive(null); setFailure(""); setSuccess(""); }}><Plus size={17} />连接账户</button>
+    </>} />
+    {showBackup && writable && <WorkspaceBackup key={workspace.id} workspace={workspace} kind="accounts" onImported={result.reload} onClose={() => setShowBackup(false)} />}
     <Problem message={result.error ?? (active?.mode === "edit" ? undefined : failure)} retry={result.error ? result.reload : undefined} />
     {success && <div className="notice good" role="status"><CheckCircle2 size={17} />{success}</div>}
     {show && writable && <section className="panel form-panel" aria-label="连接托管账户">

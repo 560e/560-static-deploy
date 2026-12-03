@@ -35,6 +35,8 @@ export interface RemoteRelease {
   remoteDeploymentId?: string;
   remoteVersionId?: string;
   status: RemoteStatus;
+  /** Observed environment when a provider assigns a different target. */
+  actualMode?: DeployMode;
   url?: string;
   previewUrl?: string;
   /** Provider URL for immediate verification only. It may contain a short-lived signature. */

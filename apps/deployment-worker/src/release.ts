@@ -10,6 +10,9 @@ import { getProvider, providerCredentials, ProviderError, needsExternalReconcili
 
 const leaseMs = 90000;
 const maxAttempts = 12;
+const reconciliationWindow = 24 * 60 * 60 * 1000;
+const slowRetrySeconds = 300;
+const retryableReconciliation = ['REMOTE_NOT_CONFIRMED', 'REMOTE_PENDING', 'HTTP_VERIFICATION_PENDING', 'UNKNOWN_RESULT', 'UNAVAILABLE', 'RATE_LIMITED'];
 const publicSuffixes: Record<string, string[]> = {
   'cloudflare-workers': ['.workers.dev'], 'cloudflare-pages': ['.pages.dev'],
   'tencent-edgeone': ['.edgeone.site', '.edgeone.cool', '.edgeone.app'], vercel: ['.vercel.app'],
@@ -118,7 +121,8 @@ export class DeploymentRunner {
           release = await provider.deploy(input);
         }
       }
-      const delay = deployment.attempts < maxAttempts ? Math.min(120, 4 * 2 ** Math.min(5, deployment.attempts - 1)) : undefined;
+      const delay = deployment.attempts < maxAttempts ? Math.min(120, 4 * 2 ** Math.min(5, deployment.attempts - 1)) :
+        Date.now() - deployment.createdAt.getTime() < reconciliationWindow ? slowRetrySeconds : undefined;
       if (!release) {
         await this.advance(id, leaseToken, 'UNKNOWN', 'REMOTE_NOT_CONFIRMED', delay);
         return;
@@ -135,7 +139,7 @@ export class DeploymentRunner {
       await this.log(id, leaseToken, 'VERIFYING', '远程发布已确认，验证站点 HTTPS 与入口内容');
       const origin = this.accessUrl(release.verificationUrl ?? release.url ?? release.previewUrl, deployment.provider, allowedHosts);
       let verified = origin && await this.verifyEntry(origin, entry.sha256, entry.size) ? origin : undefined;
-      if (!verified && deployment.mode === 'PRODUCTION') {
+      if (!verified && (release.actualMode ?? deployment.mode) === 'PRODUCTION') {
         for (const host of allowedHosts) {
           const custom = this.accessUrl(`https://${host}`, deployment.provider, allowedHosts);
           if (custom && custom.href !== origin?.href && await this.verifyEntry(custom, entry.sha256, entry.size)) {
@@ -150,15 +154,21 @@ export class DeploymentRunner {
       }
       const url = this.durableUrl(verified === origin ? release.url : verified.href, deployment.provider, allowedHosts);
       const previewUrl = this.durableUrl(release.previewUrl, deployment.provider, allowedHosts);
-      await this.success(id, leaseToken, url, previewUrl);
+      await this.success(id, leaseToken, url, previewUrl, release.actualMode);
     } catch (error) {
       const recognized = error instanceof ProviderError;
       const unambiguous = recognized && ['CONFIGURATION', 'AUTHORIZATION', 'INPUT_REJECTED', 'NOT_FOUND', 'CONFLICT', 'UNSUPPORTED'].includes(error.code);
-      const row = await this.db.deployment.findUnique({ where: { id }, select: { attempts: true, remoteDeploymentId: true, remoteVersionId: true } });
+      const row = await this.db.deployment.findUnique({ where: { id }, select: {
+        attempts: true, createdAt: true, remoteDeploymentId: true, remoteVersionId: true,
+      } });
       const code = recognized ? error.code : 'DEPLOYMENT_ERROR';
       const outcomeUnknown = mutated && (!unambiguous || Boolean(row?.remoteDeploymentId || row?.remoteVersionId));
-      const delay = (row?.attempts ?? maxAttempts) < maxAttempts && (outcomeUnknown || (recognized && error.retryable))
-        ? Math.min(120, 5 * 2 ** Math.min(5, row?.attempts ?? 1)) : undefined;
+      let delay: number | undefined;
+      if (row && row.attempts < maxAttempts && (outcomeUnknown || (recognized && error.retryable))) {
+        delay = Math.min(120, 5 * 2 ** Math.min(5, row.attempts));
+      } else if (row && outcomeUnknown && retryableReconciliation.includes(code) && Date.now() - row.createdAt.getTime() < reconciliationWindow) {
+        delay = slowRetrySeconds;
+      }
       await this.advance(id, leaseToken, outcomeUnknown ? 'UNKNOWN' : delay ? 'QUEUED' : 'FAILED', code, delay, !outcomeUnknown);
     } finally {
       clearInterval(refresh);
@@ -232,14 +242,14 @@ export class DeploymentRunner {
     });
   }
 
-  private async success(id: string, leaseToken: string, url: string | null, previewUrl: string | null) {
+  private async success(id: string, leaseToken: string, url: string | null, previewUrl: string | null, actualMode?: RemoteRelease['actualMode']) {
     await this.db.$transaction(async tx => {
       const now = new Date();
       const row = await tx.deployment.update({
         where: { id, leaseToken },
-        data: { status: 'SUCCESS', finishedAt: now, verifiedAt: now, leaseToken: null, leaseUntil: null, errorCode: null, url, previewUrl },
+        data: { status: 'SUCCESS', finishedAt: now, verifiedAt: now, leaseToken: null, leaseUntil: null, errorCode: null, url, previewUrl, actualMode },
       });
-      if (row.mode === 'PRODUCTION') await tx.deploymentTarget.update({
+      if ((row.actualMode ?? row.mode) === 'PRODUCTION') await tx.deploymentTarget.update({
         where: { id: row.targetId }, data: { currentDeploymentId: id, currentVersionId: row.versionId, currentRemoteVersionId: row.remoteVersionId, url },
       });
       await tx.deploymentLog.create({ data: { deploymentId: id, stage: 'SUCCESS', level: 'INFO', message: '远程状态与 HTTPS 入口内容均已验证' } });
@@ -281,6 +291,31 @@ export class DeploymentRunner {
         if (result.count) await tx.deploymentOutbox.create({ data: { deploymentId: row.deploymentId, generation: row.generation + 1 } });
         await tx.deploymentOutbox.deleteMany({ where: { deploymentId: row.deploymentId, generation: row.generation } });
       }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
+    }
+    await this.resumeReconciliation();
+  }
+
+  private async resumeReconciliation() {
+    const now = new Date();
+    const eligible = {
+      status: 'UNKNOWN', finishedAt: { not: null }, errorCode: { in: retryableReconciliation },
+      createdAt: { gt: new Date(now.getTime() - reconciliationWindow) },
+      OR: [{ writeStarted: true }, { remoteDeploymentId: { not: null } }],
+      leaseUntil: null,
+      target: { remoteState: 'ACTIVE', account: { enabled: true, deletedAt: null } },
+      outbox: { some: {} },
+    } satisfies Prisma.DeploymentWhereInput;
+    const candidates = await this.db.deployment.findMany({
+      where: eligible, select: { id: true, generation: true }, orderBy: { finishedAt: 'asc' }, take: 20,
+    });
+    for (const { id, generation } of candidates) {
+      await this.db.$transaction(async tx => {
+        const resumed = await tx.deployment.updateMany({
+          where: { id, generation, ...eligible },
+          data: { generation: { increment: 1 }, finishedAt: null, nextRunAt: now },
+        });
+        if (resumed.count) await tx.deploymentOutbox.create({ data: { deploymentId: id, generation: generation + 1, dueAt: now } });
+      });
     }
   }
 }

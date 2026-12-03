@@ -14,7 +14,7 @@ import { adminUsageMetric, projectCapacity, quotaReadings } from './provider-quo
 const modes = z.enum(['PRODUCTION', 'PREVIEW']);
 const publicDeployment = {
   id: true, workspaceId: true, projectId: true, batchId: true, targetId: true, versionId: true, provider: true,
-  mode: true, status: true, remoteDeploymentId: true, remoteVersionId: true, url: true, previewUrl: true, errorCode: true,
+  mode: true, actualMode: true, status: true, remoteDeploymentId: true, remoteVersionId: true, url: true, previewUrl: true, errorCode: true,
   createdAt: true, updatedAt: true, finishedAt: true, verifiedAt: true,
 } as const;
 
@@ -385,7 +385,7 @@ export class DeploymentsController {
     const current = await this.ctx.db.deployment.findFirst({ where: { id: parse(uuid, id), workspaceId: actor.workspaceId } });
     if (!current) throw missing();
     const previous = await this.ctx.db.deployment.findFirst({
-      where: { targetId: current.targetId, status: 'SUCCESS', mode: 'PRODUCTION',
+      where: { targetId: current.targetId, status: 'SUCCESS', OR: [{ actualMode: 'PRODUCTION' }, { actualMode: null, mode: 'PRODUCTION' }],
         ...(versionId ? { versionId } : { id: { not: id }, createdAt: { lt: current.createdAt } }),
       },
       orderBy: { createdAt: 'desc' }, select: { versionId: true, remoteDeploymentId: true, remoteVersionId: true },

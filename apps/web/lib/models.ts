@@ -1,3 +1,5 @@
+import type { ProjectReleaseTarget } from "./project-release-status";
+
 export type Workspace = { id: string; name: string; role: string };
 export type Session = { user: { id: string; email: string; name?: string; globalAdmin: boolean }; workspaces: Workspace[] };
 export type ProviderId = "cloudflare-workers" | "cloudflare-pages" | "tencent-edgeone" | "vercel";
@@ -7,7 +9,7 @@ export type Project = {
   id: string; name: string; slug: string; description?: string | null; routing: Routing; archivedAt?: string | null;
   projectType?: string; coverUrl?: string | null;
   createdAt?: string; updatedAt?: string; favorite?: boolean; favorites?: { id?: string }[]; tags?: string[]; categoryId?: string | null;
-  targets?: { currentVersionId?: string | null; url?: string | null }[];
+  targets?: ProjectReleaseTarget[];
 };
 export type Provider = { id: ProviderId; name: string; available: boolean; capabilities?: Record<string, unknown> };
 export type Account = {
@@ -29,7 +31,7 @@ export type Deployment = {
   id: string; status: string; provider: ProviderId; projectId?: string; project?: { id: string; name: string };
   targetId?: string; target?: Target; versionId?: string; version?: Version;
   url?: string | null; createdAt?: string; updatedAt?: string; remoteDeploymentId?: string | null;
-  remoteVersionId?: string | null; errorMessage?: string | null; errorCode?: string | null; mode?: string;
+  remoteVersionId?: string | null; errorMessage?: string | null; errorCode?: string | null; mode?: string; actualMode?: string | null;
   previewUrl?: string | null; finishedAt?: string | null; verifiedAt?: string | null; batchId?: string;
 };
 export type Batch = { id: string; status: string; deployments: Deployment[] };
@@ -48,7 +50,7 @@ export const providerNames: Record<ProviderId, string> = {
 
 export const statusNames: Record<string, string> = {
   QUEUED: "排队中", PENDING: "待处理", VALIDATING: "校验中", PREPARING: "准备中", RUNNING: "发布中", DEPLOYING: "发布中", UPLOADING: "上传中",
-  VERIFYING: "验证中", SUCCEEDED: "已成功", SUCCESS: "已成功", ACTIVE: "已启用", READY: "就绪",
+  VERIFYING: "验证中", RECONCILING: "自动核对中", SUCCEEDED: "已成功", SUCCESS: "已成功", ACTIVE: "已启用", READY: "就绪",
   FAILED: "失败", ERROR: "异常", CANCELLED: "已取消", CANCELED: "已取消", UNKNOWN: "待对账",
   REMOTE_UNKNOWN: "待对账", UNCERTAIN: "待对账", PARTIAL_SUCCESS: "部分成功", PARTIALLY_SUCCEEDED: "部分成功",
   CONNECTED: "已连接", VALID: "有效", INVALID: "无效", UNTESTED: "待验证", DISCONNECTED: "未连接",
@@ -59,6 +61,8 @@ export const statusNames: Record<string, string> = {
 };
 
 export const terminal = (status: string) => /^(SUCCEEDED|SUCCESS|FAILED|ERROR|CANCELLED|CANCELED|UNKNOWN|REMOTE_UNKNOWN|UNCERTAIN|PARTIAL_SUCCESS|PARTIALLY_SUCCEEDED|DEPLOYED_UNVERIFIED|NEEDS_RECONCILIATION|HTTPS_VERIFIED)$/i.test(status);
+export const deploymentActive = (value: Pick<Deployment, "status" | "finishedAt">) => !terminal(value.status) || (value.status === "UNKNOWN" && value.finishedAt === null);
+export const deploymentStatus = (value: Deployment) => value.status === "UNKNOWN" && deploymentActive(value) ? "RECONCILING" : value.status;
 export const succeeded = (status: string) => /^(SUCCEEDED|SUCCESS|HTTPS_VERIFIED)$/i.test(status);
 export const canWrite = (workspace: Workspace) => /^(OWNER|ADMIN|DEVELOPER|EDITOR)$/i.test(workspace.role);
 export const canAdmin = (workspace: Workspace) => /^(OWNER|ADMIN)$/i.test(workspace.role);

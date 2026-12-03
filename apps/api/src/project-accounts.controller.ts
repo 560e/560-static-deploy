@@ -98,7 +98,13 @@ export class ProjectAccountsController {
         ] } : {}),
       },
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], ...pageQuery(query),
-      include: { targets: { select: { provider: true, currentVersionId: true, url: true } }, favorites: { where: { userId: actor.user.id } } },
+      include: {
+        targets: { select: {
+          provider: true, currentVersionId: true, url: true, remoteState: true,
+          deployments: { orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 1, select: { status: true, finishedAt: true } },
+        } },
+        favorites: { where: { userId: actor.user.id } },
+      },
     });
     return paginated(items, page(query).limit);
   }

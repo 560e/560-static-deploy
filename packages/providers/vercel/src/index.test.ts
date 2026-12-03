@@ -94,6 +94,38 @@ test("Vercel recovers an unacknowledged write by marker without issuing a second
   expect(result).toMatchObject({ status: "SUCCESS", remoteDeploymentId: "dpl_preview", previewUrl: "https://preview.fixture.vercel.app/" });
 });
 
+test("Vercel reconciles a preview request that it assigned to production using the current production alias", async () => {
+  const marker = "first-preview";
+  const remoteDeploymentId = "dpl_first";
+  const host = "assigned-short-name.vercel.app";
+  let markerMatches = true;
+  let aliasMatches = true;
+  vi.stubGlobal("fetch", vi.fn(async (input: URL, init: RequestInit) => {
+    expect(init.method).toBe("GET");
+    const url = new URL(input);
+    if (url.pathname === "/v9/projects/prj_fixture") return json({ ...project, targets: { production: { id: remoteDeploymentId } } });
+    if (url.pathname === "/v13/deployments/dpl_first") return json({
+      id: remoteDeploymentId, projectId: project.id, target: "production", readyState: "READY",
+      meta: { staticDeployMarker: markerMatches ? createHash("sha256").update(marker).digest("hex") : "different" },
+      url: "immutable-deployment.vercel.app", alias: [host],
+    });
+    if (url.pathname === "/v4/aliases/test-site.vercel.app") return notFound();
+    if (url.pathname === "/v4/aliases/" + host) return json({
+      alias: host, projectId: project.id, deploymentId: aliasMatches ? remoteDeploymentId : "dpl_other",
+    });
+    throw Error("Unexpected " + url.pathname);
+  }));
+  const input = { credentials, name: project.name, directory: "", routing: "STATIC" as const, mode: "PREVIEW" as const,
+    marker, remoteProjectId: project.id, remoteDeploymentId };
+  expect(await vercel.reconcile(input)).toMatchObject({
+    status: "SUCCESS", actualMode: "PRODUCTION", url: "https://" + host + "/", remoteDeploymentId,
+  });
+  aliasMatches = false;
+  expect(await vercel.reconcile(input)).toMatchObject({ status: "PENDING" });
+  markerMatches = false;
+  expect(await vercel.reconcile(input)).toBeNull();
+});
+
 test("Vercel binds a subdomain and returns the recommended CNAME and ownership challenge", async () => {
   const name = "demo.example.com";
   const domain = { name, apexName: "example.com", projectId: project.id, verified: false,

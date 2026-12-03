@@ -39,6 +39,32 @@ function scopedHeaders(workspace?: string, values?: HeadersInit) {
   return headers;
 }
 
+export async function exportWorkspaceBackup(workspace: string, kind: "accounts" | "projects", passphrase: string, projectId?: string) {
+  const response = await checked(await fetch("/workspace-transfer/" + kind + "/export", {
+    method: "POST", headers: scopedHeaders(workspace, { "Content-Type": "application/json" }),
+    body: JSON.stringify({ passphrase, projectId }), credentials: "same-origin", cache: "no-store",
+  }));
+  const url = URL.createObjectURL(await response.blob());
+  const link = document.createElement("a");
+  link.href = url;
+  const disposition = response.headers.get("Content-Disposition") ?? "";
+  link.download = disposition.match(/filename="?([a-z0-9-]+\.560backup)"?/i)?.[1] ?? ("560-" + kind + ".560backup");
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
+export async function importWorkspaceBackup(workspace: string, kind: "accounts" | "projects", passphrase: string, file: File) {
+  const response = await checked(await fetch("/workspace-transfer/" + kind + "/import", {
+    method: "POST", headers: scopedHeaders(workspace, {
+      "Content-Type": "application/octet-stream", "X-Backup-Passphrase": encodeURIComponent(passphrase),
+    }),
+    body: file, credentials: "same-origin", cache: "no-store",
+  }));
+  return await response.json() as { added: number; matched: number };
+}
+
 export async function api<T>(path: string, workspace?: string, request?: {
   method?: string; body?: unknown; headers?: HeadersInit; signal?: AbortSignal;
 }): Promise<T> {

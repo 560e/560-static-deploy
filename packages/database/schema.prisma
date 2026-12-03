@@ -297,6 +297,7 @@ model ProviderAccount {
   provider        String
   name            String
   sourceAccountId String? @db.Uuid
+  transferId      String? @db.Uuid
   accountId       String?
   region          String?
   area            String?
@@ -311,6 +312,7 @@ model ProviderAccount {
 
   @@unique([workspaceId, id])
   @@unique([workspaceId, sourceAccountId])
+  @@unique([workspaceId, transferId])
   @@index([workspaceId, deletedAt])
   @@map("provider_accounts")
 }
@@ -416,6 +418,7 @@ model Deployment {
   versionId          String           @db.Uuid
   provider           String
   mode               DeploymentMode
+  actualMode         DeploymentMode?
   status             DeploymentStatus @default(QUEUED)
   generation         Int              @default(1)
   attempts           Int              @default(0)

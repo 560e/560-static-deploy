@@ -9,7 +9,10 @@ import { prepare404, stageStaticSite, withStaging } from "@560/provider-sdk/stag
 import { client, optional, type VercelApi } from "./api.ts";
 import { describeDomain, domainPath, requireDomain, type ProjectDomain } from "./domains.ts";
 
-type Project = { id: string; name: string; accountId?: string; framework?: string | null; link?: unknown };
+type Project = {
+  id: string; name: string; accountId?: string; framework?: string | null; link?: unknown;
+  targets?: { production?: { id?: string } };
+};
 type Deployment = {
   id?: string; uid?: string; projectId?: string; project?: { id?: string };
   target?: string | null; customEnvironment?: unknown; readyState?: string; state?: string;
@@ -17,7 +20,7 @@ type Deployment = {
   meta?: Record<string, string | undefined>;
 };
 type Pagination = { next?: number | null };
-type Alias = { alias: string; deploymentId: string; projectId: string; redirect?: string | null };
+type Alias = { alias: string; deploymentId: string; projectId: string; redirect?: string | null; deletedAt?: number | null };
 
 const label = "staticDeployMarker";
 const projectPath = (id: string) => `/v9/projects/${remoteSegment(id)}`;
@@ -39,8 +42,10 @@ async function getProject(api: VercelApi, id: string, name?: string) {
 
 function deploymentId(deployment: Deployment) { return deployment.id ?? deployment.uid; }
 function idOfProject(deployment: Deployment) { return deployment.projectId ?? deployment.project?.id; }
-function sameMode(deployment: Deployment, mode: DeployInput["mode"]) {
-  return mode === "PRODUCTION" ? deployment.target === "production" : !deployment.target && !deployment.customEnvironment;
+function remoteMode(deployment: Deployment): DeployInput["mode"] | undefined {
+  if (deployment.customEnvironment) return undefined;
+  if (deployment.target === "production") return "PRODUCTION";
+  if (!deployment.target || deployment.target === "preview") return "PREVIEW";
 }
 
 function statusOf(deployment: Deployment): RemoteStatus {
@@ -63,7 +68,7 @@ async function productionAlias(api: VercelApi, project: Project, deployment: Dep
   const candidates = [preferred, ...aliases].filter((host, index, all) => host !== deployment.url && all.indexOf(host) === index && platformUrl(host));
   for (const host of candidates.slice(0, 12)) {
     const alias = await optional(api<Alias>(`/v4/aliases/${hostname(host)}`, { query: { projectId: project.id } }));
-    if (alias?.alias === host && alias.projectId === project.id && !alias.redirect) {
+    if (alias?.alias === host && alias.projectId === project.id && !alias.redirect && !alias.deletedAt) {
       if (alias.deploymentId === deploymentId(deployment)) return platformUrl(host);
       if (host === preferred) return undefined;
     }
@@ -88,10 +93,14 @@ async function* deployments(api: VercelApi, project: Project, extra: Record<stri
 
 async function readRelease(api: VercelApi, project: Project, input: DeployInput): Promise<RemoteRelease | null> {
   const marker = hash(input.marker);
+  const matchesMode = (deployment: Deployment) => {
+    const mode = remoteMode(deployment);
+    return mode === input.mode || (mode === "PRODUCTION" && input.mode === "PREVIEW");
+  };
   let id = input.remoteDeploymentId;
   if (!id) {
     for await (const item of deployments(api, project, { sha: marker.slice(0, 40) })) {
-      if (item.meta?.[label] !== marker || !sameMode(item, input.mode) || !deploymentId(item)) continue;
+      if (item.meta?.[label] !== marker || !matchesMode(item) || !deploymentId(item)) continue;
       if (id) return null;
       id = deploymentId(item);
     }
@@ -99,12 +108,15 @@ async function readRelease(api: VercelApi, project: Project, input: DeployInput)
   if (!id) return null;
   const deployment = await optional(api<Deployment>(deploymentPath(id)));
   if (!deployment || deploymentId(deployment) !== id || idOfProject(deployment) !== project.id
-    || deployment.meta?.[label] !== marker || !sameMode(deployment, input.mode)) return null;
+    || deployment.meta?.[label] !== marker || !matchesMode(deployment)) return null;
+  const mode = remoteMode(deployment);
   const result: RemoteRelease = { remoteProjectId: project.id, remoteDeploymentId: id, status: statusOf(deployment) };
   if (result.status !== "SUCCESS") return result;
-  if (input.mode === "PRODUCTION") {
+  if (mode === "PRODUCTION") {
+    // The first Git-less preview can be assigned to production by Vercel.
+    if (input.mode === "PREVIEW" && project.targets?.production?.id !== id) return { ...result, status: "PENDING" };
     const url = await productionAlias(api, project, deployment);
-    return url ? { ...result, url } : { ...result, status: "PENDING" };
+    return url ? { ...result, url, ...(input.mode === "PREVIEW" ? { actualMode: mode } : {}) } : { ...result, status: "PENDING" };
   }
   const previewUrl = platformUrl(deployment.url);
   return previewUrl ? { ...result, previewUrl } : { ...result, status: "PENDING" };
