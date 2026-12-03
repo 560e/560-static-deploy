@@ -216,7 +216,7 @@ export function Workbench({ initialSiteSettings }: { initialSiteSettings: SiteSe
     case "accounts": screen = <Accounts workspace={workspace} />; break;
     case "team": screen = <Team workspace={workspace} />; break;
     case "developer": screen = <Developer workspace={workspace} />; break;
-    case "settings": screen = <Settings workspace={workspace} theme={theme} onTheme={pickTheme} siteSettings={siteSettingsPanel} />; break;
+    case "settings": screen = <Settings workspace={workspace} theme={theme} onTheme={pickTheme} siteSettings={siteSettingsPanel} globalAdmin={session.user.globalAdmin} />; break;
     case "platform": screen = session.user.globalAdmin ? <PlatformOperations /> : <Empty title="需要平台管理员权限" />; break;
     default: screen = <Empty title="页面不存在" action={<Link className="button secondary" href="/">返回概览</Link>} />;
   }

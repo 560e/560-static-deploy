@@ -23,6 +23,7 @@ export async function exportProjects(ctx: ApiContext, workspaceId: string, proje
     include: {
       category: { select: { name: true } },
       backendEndpoints: { select: { environment: true, url: true } },
+      publicPaths: { select: { slug: true, state: true, createdAt: true } },
       versions: { where: { deletedAt: null }, include: { artifact: artifactInclude } },
       targets: { include: { domains: true, account: { select: {
         id: true, name: true, accountId: true, region: true, area: true, sourceAccountId: true, transferId: true,
@@ -45,6 +46,7 @@ export async function exportProjects(ctx: ApiContext, workspaceId: string, proje
     id: project.id, name: project.name, slug: project.slug, description: project.description, routing: project.routing,
     projectType: project.projectType, coverUrl: project.coverUrl, tags: project.tags, category: project.category?.name ?? null,
     archivedAt: project.archivedAt, createdAt: project.createdAt, updatedAt: project.updatedAt, backends: project.backendEndpoints,
+    publicPaths: project.publicPaths,
     versions: project.versions.map(row => {
       files.set(row.artifactId, row.artifact);
       return {
@@ -185,7 +187,7 @@ export async function importProjects(ctx: ApiContext, actor: Identity, request: 
         await tx.artifact.create({ data: { ...data, uploadId: upload.id } });
       }
       for (const project of pending) {
-        const { category, versions, targets, batches, backends, ...properties } = project;
+        const { category, versions, targets, batches, backends, publicPaths, ...properties } = project;
         const projectId = project.id;
         const scoped = { ...common, projectId };
         const categoryId = category ? (await tx.projectCategory.upsert({
@@ -193,6 +195,7 @@ export async function importProjects(ctx: ApiContext, actor: Identity, request: 
           create: { ...common, name: category }, update: {},
         })).id : null;
         await tx.project.create({ data: { ...properties, ...common, categoryId, creatorId: actor.user.id } });
+        if (publicPaths.length) await tx.projectPublicPath.createMany({ data: publicPaths.map(path => ({ ...path, projectId })) });
         if (backends.length) await tx.projectBackendEndpoint.createMany({ data: backends.map(row => ({ ...row, ...scoped })) });
         await tx.projectVersion.createMany({ data: versions.map(({ artifactRef, protectedOriginal, ...row }) => ({
           ...row, ...scoped, artifactId: ready.get(artifactRef)!.id, uploaderId: actor.user.id,

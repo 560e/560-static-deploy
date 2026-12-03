@@ -7,7 +7,7 @@ import type { Project, Version } from "./models";
 const apiPath = "/api/v1";
 
 export class ApiError extends Error {
-  constructor(message: string, readonly status: number) {
+  constructor(message: string, readonly status: number, readonly code?: string) {
     super(message);
   }
 }
@@ -19,9 +19,11 @@ export function errorText(error: unknown) {
 async function checked(response: Response) {
   if (response.ok) return response;
   let message: unknown;
+  let code: string | undefined;
   try {
     const result = await response.json();
     message = result?.message ?? result?.error?.message ?? result?.error;
+    if (typeof result?.code === "string") code = result.code;
   } catch {
     message = undefined;
   }
@@ -29,7 +31,7 @@ async function checked(response: Response) {
   throw new ApiError(
     typeof message === "string" && message ? message : response.status === 401 ? "请先登录。" :
       response.status === 403 ? "当前账号没有此操作权限。" : "请求失败（" + response.status + "）",
-    response.status
+    response.status, code
   );
 }
 

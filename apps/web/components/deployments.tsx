@@ -7,6 +7,7 @@ import { useCallback, useState } from "react";
 import { api, errorText, items, useDeploymentUpdates, useResource } from "../lib/api";
 import { canWrite, deploymentActive, deploymentStatus, formatDate, providerNames, succeeded, webUrl, type Batch, type Deployment, type DeploymentLog, type Project, type Target, type Workspace } from "../lib/models";
 import { Empty, External, Go, Header, Loading, NewRelease, Problem, ProviderLabel, SectionHead, Status } from "./ui";
+import { useUnifiedPublicLink, type UnifiedPublicLink } from "./publishing-links";
 
 const releaseFilters = [
   { value: "all", label: "全部状态" },
@@ -25,6 +26,12 @@ function releaseCounts(deployments: Deployment[]) {
   const counts = { all: deployments.length, active: 0, succeeded: 0, attention: 0 };
   for (const deployment of deployments) counts[releaseGroup(deployment)] += 1;
   return counts;
+}
+
+function UnifiedReleaseAddress({ link }: { link?: UnifiedPublicLink | null }) {
+  if (!link?.url) return null;
+  return <div><dt>统一访问地址</dt><dd>{link.version !== null ?
+    <External url={link.url}>{link.url}</External> : <span className="muted">等待正式发布验证</span>}</dd></div>;
 }
 
 export function DeploymentTable({ deployments, projects, byTarget = false, targets }: { deployments: Deployment[]; projects?: Project[]; byTarget?: boolean; targets?: Target[] }) {
@@ -95,6 +102,7 @@ export function BatchDetail({ workspace, id }: { workspace: Workspace; id: strin
   const targets = useResource(["release-targets", workspace.id, projectId ?? ""], loadTargets);
   const counts = batch && releaseCounts(batch.deployments);
   useDeploymentUpdates(workspace.id, result.reload, Boolean(counts?.active));
+  const publicLink = useUnifiedPublicLink(workspace.id, batch?.deployments.some(row => row.mode === "PRODUCTION") ? projectId : undefined, Boolean(counts?.active));
   return <>
     <Header title="发布批次" eyebrow={<Link className="back-link" href="/deployments"><ArrowLeft size={15} />发布记录</Link>} actions={<button className="button secondary" onClick={result.reload} disabled={result.loading}><RefreshCw size={16} />刷新</button>} />
     <Problem message={result.error} retry={result.reload} />
@@ -107,7 +115,9 @@ export function BatchDetail({ workspace, id }: { workspace: Workspace; id: strin
         <div className="release-progress"><p><strong>{counts.succeeded} / {counts.all}</strong><span>已验证目标</span></p>
           {counts.all > 0 && <progress aria-label="已验证目标" value={counts.succeeded} max={counts.all} />}
         </div>
-        <dl className="release-facts"><div><dt>进行中</dt><dd>{counts.active}</dd></div><div><dt>待处理</dt><dd>{counts.attention}</dd></div></dl>
+        <dl className="release-facts"><div><dt>进行中</dt><dd>{counts.active}</dd></div><div><dt>待处理</dt><dd>{counts.attention}</dd></div>
+          <UnifiedReleaseAddress link={publicLink.data} />
+        </dl>
       </aside>
     </div>}
   </>;
@@ -148,6 +158,7 @@ export function ReleaseDetail({ workspace, id }: { workspace: Workspace; id: str
   const logs = result.data?.logs ?? [];
   const live = Boolean(current && deploymentActive(current));
   useDeploymentUpdates(workspace.id, result.reload, live, id);
+  const publicLink = useUnifiedPublicLink(workspace.id, current?.mode === "PRODUCTION" ? current.projectId : undefined, live);
   async function act(name: "retry" | "rollback" | "sync") {
     setFailure(""); setNotice(""); setBusy(name);
     try {
@@ -231,6 +242,7 @@ export function ReleaseDetail({ workspace, id }: { workspace: Workspace; id: str
             {(current.target?.name || current.targetId) && <div><dt>托管目标</dt><dd>{current.target?.name ?? <code>{current.targetId}</code>}</dd></div>}
             {current.mode && <div><dt>发布模式</dt><dd>{current.mode === "PREVIEW" ? "预览发布" : current.mode === "PRODUCTION" ? "正式发布" : current.mode}</dd></div>}
             {current.actualMode && current.actualMode !== current.mode && <div><dt>托管平台实际环境</dt><dd>{current.actualMode === "PRODUCTION" ? "正式环境" : "预览环境"}</dd></div>}
+            <UnifiedReleaseAddress link={publicLink.data} />
             <div><dt>{current.previewUrl ? "预览地址" : "公开地址"}</dt><dd>{address ? <>
               <span className="release-address">{new URL(address).hostname}</span><External url={address}>访问站点</External>
             </> : "—"}</dd></div>

@@ -135,11 +135,23 @@ model Project {
   githubArchive GithubArchive?
   migrations ProjectMigration[]
   backendEndpoints ProjectBackendEndpoint[]
+  publicPaths ProjectPublicPath[]
 
   @@unique([workspaceId, id])
   @@index([workspaceId, deletedAt, createdAt])
   @@map("projects")
 }
+model ProjectPublicPath {
+  slug      String   @id @db.VarChar(48)
+  projectId String   @db.Uuid
+  project   Project  @relation(fields: [projectId], references: [id])
+  state     String   @db.VarChar(12)
+  createdAt DateTime @default(now()) @db.Timestamptz
+
+  @@index([projectId])
+  @@map("project_public_paths")
+}
+
 model ProjectBackendEndpoint {
   workspaceId String             @db.Uuid
   projectId   String             @db.Uuid

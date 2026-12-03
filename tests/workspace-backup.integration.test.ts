@@ -113,7 +113,12 @@ test.skipIf(!sourceUrl || !destinationUrl || !redisUrl)('encrypted workspace mig
     const url = 'https://migration-fixture.vercel.app/';
     const now = new Date();
     const deploymentId = randomUUID();
+    const publicPath = 'migration-fixture';
     await source.db.$transaction(async tx => {
+      await tx.projectPublicPath.createMany({ data: [
+        { slug: publicPath, projectId: project.id, state: 'ACTIVE' },
+        { slug: 'previous-' + publicPath, projectId: project.id, state: 'REDIRECT' },
+      ] });
       const batch = await tx.deploymentBatch.create({
         data: { workspaceId: source.workspaceId, projectId: project.id, versionId: version.id, userId: project.creatorId,
           fingerprint: publicationFingerprint(version.id, [target.id], 'PREVIEW'), mode: 'PREVIEW', idempotencyKey: 'fixture-migration' },
@@ -171,6 +176,12 @@ test.skipIf(!sourceUrl || !destinationUrl || !redisUrl)('encrypted workspace mig
     expect(restored.account.id).not.toBe(account.id);
     expect(new CredentialCipher(1, destination.key).open(restored.account.credential!, credentialContext(restored.account))).toBe(fakeToken);
     expect(await destination.db.deploymentOutbox.count()).toBe(0);
+    const paths = await destination.db.projectPublicPath.findMany({
+      where: { projectId: project.id }, select: { slug: true, state: true }, orderBy: { slug: 'asc' },
+    });
+    expect(paths).toEqual([
+      { slug: publicPath, state: 'ACTIVE' }, { slug: 'previous-' + publicPath, state: 'REDIRECT' },
+    ]);
     const restoredVersion = await destination.db.projectVersion.findUniqueOrThrow({ where: { id: version.id }, include: { artifact: true } });
     expect(await readFile(join(destinationStorage, restoredVersion.artifact.contentKey, 'index.html'))).toEqual(data);
     expect(await readFile(join(destinationStorage, restoredVersion.artifact.originalKey))).toEqual(data);

@@ -126,7 +126,7 @@ export class DeployClient {
   createTarget(project: string, input: { accountId: string; name?: string }) {
     return this.#request<IdRecord>(`/projects/${segment(project)}/targets`, { method: 'POST', body: input });
   }
-  deploy(project: string, input: { versionId: string; targetIds: string[]; mode?: DeployMode }, key: string) {
+  deploy(project: string, input: { versionId: string; targetIds: string[]; mode?: DeployMode; publicPath?: string }, key: string) {
     return this.#request<Batch>(`/projects/${segment(project)}/deployments`, { method: 'POST', body: input, key });
   }
   getDeployment(id: string) { return this.#request<Deployment>(`/deployments/${segment(id)}`); }

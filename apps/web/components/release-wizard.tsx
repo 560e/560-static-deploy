@@ -4,9 +4,10 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, ArrowRight, Check, CheckCircle2, Folder, Globe2, Rocket, UploadCloud } from "lucide-react";
 import { type FormEvent, useCallback, useRef, useState } from "react";
-import { api, createVersion, errorText, items, uploadAsset, type UploadCheckpoint, useResource } from "../lib/api";
+import { api, ApiError, createVersion, errorText, items, uploadAsset, type UploadCheckpoint, useResource } from "../lib/api";
 import { canWrite, formatBytes, providerNames, type Account, type Batch, type Project, type Provider, type Routing, type Target, type Version, type Workspace } from "../lib/models";
 import { ProviderRecommendations } from "./provider-recommendations";
+import { publicPathPattern, useUnifiedPublicLink, type PublishingDomain } from "./publishing-links";
 import { Empty, Field, Go, Header, Loading, Problem, ProviderMark, SectionHead, Status, UploadPicker } from "./ui";
 
 type Progress = {
@@ -44,10 +45,14 @@ export function ReleaseWizard({ workspace, projectId, versionId }: { workspace: 
   const [version, setVersion] = useState(versionId ?? "");
   const [selected, setSelected] = useState<string[]>([]);
   const [mode, setMode] = useState<"PRODUCTION" | "PREVIEW">("PRODUCTION");
+  const [publicPath, setPublicPath] = useState("");
   const [failure, setFailure] = useState("");
   const [busy, setBusy] = useState("");
   const progress = useRef<Progress>({ upload: {}, targets: new Map() });
   const existing = data?.project ?? data?.projects.find(project => project.id === choice);
+  const unifiedLink = useUnifiedPublicLink(id, existing?.id);
+  const loadPublishingDomain = useCallback((signal: AbortSignal) => api<PublishingDomain>("/system/publishing-domain", id, { signal }), [id]);
+  const publishingDomain = useResource(["publishing-domain", id], loadPublishingDomain);
   const loadVersions = useCallback((signal: AbortSignal) => existing ? items<Version>("/projects/" + existing.id + "/versions", id, signal) : Promise.resolve([]), [existing, id]);
   const available = useResource(["release-versions", id, existing?.id ?? ""], loadVersions);
   const loadTargets = useCallback((signal: AbortSignal) => existing ? items<Target>("/projects/" + existing.id + "/targets", id, signal) : Promise.resolve([]), [existing, id]);
@@ -59,7 +64,7 @@ export function ReleaseWizard({ workspace, projectId, versionId }: { workspace: 
   )) ?? [];
   const frozen = Boolean(progress.current.requestKey);
 
-  function pickProject(value: string) { setChoice(value); setVersion(""); }
+  function pickProject(value: string) { setChoice(value); setVersion(""); setPublicPath(""); }
   function pickFile(value: File | null) {
     if (progress.current.version) return;
     progress.current.upload = {};
@@ -105,10 +110,15 @@ export function ReleaseWizard({ workspace, projectId, versionId }: { workspace: 
       current.requestKey ??= crypto.randomUUID();
       const batch = await api<Batch>(path + "/deployments", id, {
         headers: { "Idempotency-Key": current.requestKey },
-        body: { versionId: current.version.id, targetIds: selected.map(accountId => current.targets.get(accountId)!.id), mode }
+        body: { versionId: current.version.id, targetIds: selected.map(accountId => current.targets.get(accountId)!.id), mode,
+          ...(mode === "PRODUCTION" && publicPath && !unifiedLink.data?.path ? { publicPath } : {}) }
       });
       router.push(batch.deployments.length === 1 ? "/deployments/" + batch.deployments[0].id : "/deployments/batch/" + batch.id);
     } catch (failure) {
+      if (failure instanceof ApiError && ["PUBLIC_PATH_IN_USE", "PUBLIC_PATH_ALREADY_ASSIGNED"].includes(failure.code ?? "")) {
+        current.requestKey = undefined;
+        unifiedLink.reload();
+      }
       setFailure(errorText(failure));
       setBusy("");
     }
@@ -176,6 +186,13 @@ export function ReleaseWizard({ workspace, projectId, versionId }: { workspace: 
                   setMode(event.target.value === "PREVIEW" ? "PREVIEW" : "PRODUCTION"); setSelected([]); setFailure("");
                 }}>{Object.entries(releaseModes).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select>
               </Field>
+              {mode === "PRODUCTION" && (unifiedLink.data?.path ? <div className="field">
+                <span>统一访问地址</span><code>{unifiedLink.data.url}</code>
+              </div> : <Field label="发布路径（选填）" help="留空自动生成，后续可在项目域名页修改。">
+                <input value={publicPath} onChange={event => setPublicPath(event.target.value.toLowerCase())} maxLength={48}
+                  pattern={publicPathPattern} placeholder="例如 lighthouse" spellCheck={false} autoComplete="off" disabled={Boolean(busy) || frozen} />
+                {publishingDomain.data?.baseUrl && <small>{publishingDomain.data.baseUrl}{publicPath || "随机路径"}/</small>}
+              </Field>)}
               {mode === "PREVIEW" && <Problem message={knownTargets.error} retry={knownTargets.reload} />}
               <fieldset className="field-group" disabled={Boolean(busy) || frozen}>
                 <legend>选择托管账户</legend>

@@ -13,6 +13,7 @@ import { GitHubSource } from "./github-source";
 import { ProjectBackendPanel } from "./project-backend";
 import { ProjectMigration } from "./project-migration";
 import { ProviderUsage } from "./provider-usage";
+import { ProjectPublicLinkPanel } from "./publishing-links";
 import { WorkspaceBackup } from "./workspace-backup";
 import { Empty, External, Field, Go, Header, Loading, NewRelease, Problem, ProviderLabel, ProviderMark, SectionHead, Status, TextLink } from "./ui";
 
@@ -360,7 +361,7 @@ export function ProjectDetail({ workspace, id }: { workspace: Workspace; id: str
   const { data, error, loading, reload } = useResource(["project-detail", workspace.id, id], load);
   useDeploymentUpdates(workspace.id, reload, Boolean(data?.deployments.some(deploymentActive)));
   const requestedTab = useSearchParams().get("tab");
-  const [tab, setTab] = useState(requestedTab === "backend" ? "backend" : "overview");
+  const [tab, setTab] = useState(requestedTab === "backend" || requestedTab === "domains" ? requestedTab : "overview");
   const [failure, setFailure] = useState("");
   const [busy, setBusy] = useState("");
   const [historyTarget, setHistoryTarget] = useState("");
@@ -453,7 +454,10 @@ export function ProjectDetail({ workspace, id }: { workspace: Workspace; id: str
     {tab === "backend" && <ProjectBackendPanel key={workspace.id + "/" + project.id} workspace={workspace} project={project} />}
     {tab === "migrations" && <ProjectMigration workspace={workspace} project={project} targets={targets} versions={versions} deployments={deployments}
       reloadProject={reload} onDomains={() => selectTab("domains")} />}
-    {tab === "domains" && <div className="page-column">{targets.length ? targets.map(target => <TargetDomains key={target.id} workspace={workspace} target={target} />) : <section className="panel"><Empty title="暂无可关联的托管目标" description="完成首次发布后可在这里管理自定义域名。" icon={Globe2} /></section>}</div>}
+    {tab === "domains" && <div className="page-column">
+      <ProjectPublicLinkPanel workspace={workspace} projectId={project.id} active={deployments.some(deploymentActive)} />
+      {targets.map(target => <TargetDomains key={target.id} workspace={workspace} target={target} />)}
+    </div>}
     {tab === "settings" && <ProjectSettings workspace={workspace} project={project} reload={reload} />}
     {tab === "report" && <div className="page-columns"><section className="panel form-panel">
       <SectionHead title="举报项目" description="举报将提交给当前工作空间管理员。" action={<Flag size={19} />} />

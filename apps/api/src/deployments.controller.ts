@@ -1,6 +1,6 @@
 import { Body, Controller, Get, Inject, Param, Post, Query, Req, Res } from '@nestjs/common';
 import type { Request, Response } from 'express';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { z } from 'zod';
 import { Prisma, type Deployment } from '@560/database';
@@ -10,8 +10,13 @@ import { APP, ApiContext, type Identity } from './context.ts';
 import { ApiError, missing, page, pageQuery, paginated, parse, slug, uuid } from './common.ts';
 import { accountIn, projectIn } from './project-accounts.controller.ts';
 import { adminUsageMetric, projectCapacity, quotaReadings } from './provider-quota.ts';
+import { publicSitePath } from './public-sites-routing.ts';
+import { activePublicPath, reservePublicPath } from './public-sites.ts';
 
 const modes = z.enum(['PRODUCTION', 'PREVIEW']);
+export const deploymentRequest = z.object({
+  versionId: uuid, targetIds: z.array(uuid).min(1).max(20), mode: modes.default('PRODUCTION'), publicPath: publicSitePath.optional(),
+});
 const publicDeployment = {
   id: true, workspaceId: true, projectId: true, batchId: true, targetId: true, versionId: true, provider: true,
   mode: true, actualMode: true, status: true, remoteDeploymentId: true, remoteVersionId: true, url: true, previewUrl: true, errorCode: true,
@@ -27,14 +32,16 @@ export async function targetIn(ctx: ApiContext, actor: Identity, id: string) {
 }
 
 export async function enqueueDeployment(ctx: ApiContext, request: Request | undefined, actor: Identity, projectId: string, input: {
-  versionId: string; targetIds: string[]; mode: 'PRODUCTION' | 'PREVIEW';
+  versionId: string; targetIds: string[]; mode: 'PRODUCTION' | 'PREVIEW'; publicPath?: string;
 }, key?: string, rollback?: { remoteDeploymentId?: string; remoteVersionId?: string }, guard?: (tx: Prisma.TransactionClient) => Promise<void>,
 onCreated?: (tx: Prisma.TransactionClient, batchId: string) => Promise<void>) {
   await ctx.throttle('deploy:' + actor.workspaceId, 60, 3600);
   const idempotencyKey = parse(z.string().min(1).max(128).regex(/^[A-Za-z0-9_.:-]+$/), key ?? randomUUID());
-  const { versionId, mode } = input;
+  const { versionId, mode, publicPath } = input;
+  if (publicPath && mode !== 'PRODUCTION') throw new ApiError(400, 'PUBLIC_PATH_REQUIRES_PRODUCTION', '统一发布路径用于正式发布');
   const targetIds = [...new Set(input.targetIds)].sort();
-  const fingerprint = publicationFingerprint(versionId, targetIds, rollback ? 'ROLLBACK' : mode);
+  const releaseFingerprint = publicationFingerprint(versionId, targetIds, rollback ? 'ROLLBACK' : mode);
+  const fingerprint = publicPath ? createHash('sha256').update(JSON.stringify([releaseFingerprint, publicPath])).digest('hex') : releaseFingerprint;
   return ctx.db.$transaction(async tx => {
     const projectRows = await tx.$queryRaw<{ id: string; archivedAt: Date | null }[]>(Prisma.sql`SELECT id, "archivedAt" FROM projects WHERE id = CAST(${projectId} AS uuid) AND "deletedAt" IS NULL FOR UPDATE`);
     const project = projectRows[0];
@@ -88,6 +95,11 @@ onCreated?: (tx: Prisma.TransactionClient, batchId: string) => Promise<void>) {
     }
     const blocked = await tx.deployment.count({ where: { targetId: { in: targetIds }, OR: [{ finishedAt: null }, { status: 'UNKNOWN' }] } });
     if (blocked) throw new ApiError(409, 'TARGET_BUSY', '目标仍有未完成或待对账的部署');
+    if (mode === 'PRODUCTION') {
+      const assigned = publicPath && await activePublicPath(tx, projectId);
+      if (assigned && assigned !== publicPath) throw new ApiError(409, 'PUBLIC_PATH_ALREADY_ASSIGNED', '请在项目域名页修改已分配的发布路径');
+      await reservePublicPath(tx, projectId, publicPath);
+    }
     const batch = await tx.deploymentBatch.create({
       data: { workspaceId: actor.workspaceId, projectId, versionId, userId: actor.user.id, idempotencyKey, fingerprint, mode },
     });
@@ -216,7 +228,7 @@ export class DeploymentsController {
   async createBatch(@Req() request: Request, @Param('id') projectId: string, @Body() body: unknown) {
     const actor = await this.ctx.identity(request, 'deployments:write');
     await projectIn(this.ctx, actor, projectId);
-    const input = parse(z.object({ versionId: uuid, targetIds: z.array(uuid).min(1).max(20), mode: modes.default('PRODUCTION') }), body);
+    const input = parse(deploymentRequest, body);
     return enqueueDeployment(this.ctx, request, actor, projectId, input, request.get('idempotency-key'));
   }
 

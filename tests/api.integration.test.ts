@@ -4,7 +4,8 @@ import { createDatabase } from '../packages/database/src/index.ts';
 import { passwordHash } from '../packages/security/src/index.ts';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { get as httpGet } from 'node:http';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -505,3 +506,113 @@ test.skipIf(!enabled)('real HTTP sessions, scoped access, immutable upload, and 
   expect((await call('/auth/logout', { method: 'POST' })).response.status).toBe(201);
   expect((await call('/projects/' + privateId)).response.status).toBe(401);
 }, 25000);
+
+test.skipIf(!enabled)('unified publishing uses stable paths, eligible versions and an isolated console mount', async () => {
+  const login = await call('/auth/login', { method: 'POST', body: {
+    email: 'integration-admin@deploy.test', password: 'integration-only-strong-password',
+  } });
+  expect(login.response.status, JSON.stringify(login.data)).toBe(201);
+  const auth = login.response.headers.get('set-cookie')!.split(';')[0];
+  const workspaceId = login.data.workspaces[0].id;
+  const request = (path: string, options: Parameters<typeof call>[1] = {}) => call(path, { auth, workspace: workspaceId, ...options });
+  const v1 = process.env.TEST_PUBLIC_SITE_HTML ? await readFile(process.env.TEST_PUBLIC_SITE_HTML) :
+    Buffer.from('<!doctype html><title>Published test project</title><main>first version</main>');
+  const v2 = Buffer.from('<!doctype html><title>Published test project</title><main>second version</main>');
+  const project = (await request('/projects', { method: 'POST', body: { name: 'Unified publishing fixture', slug: 'unified-' + unique() } })).data;
+  const projectPath = '/projects/' + project.id;
+  const settings = '/system/publishing-domain';
+  const account = (await request('/provider-accounts', { method: 'POST', body: {
+    provider: 'vercel', name: 'Unified publishing fixture account', accountId: 'team_fixtureUnified', token: 'synthetic-unified-fixture-token',
+  } })).data;
+  const target = (await request(projectPath + '/targets', { method: 'POST', body: { accountId: account.id } })).data;
+  const db = createDatabase(database);
+  const submit = (versionId: string, mode: 'PRODUCTION' | 'PREVIEW', publicPath?: string) => request(projectPath + '/deployments', {
+    method: 'POST', idempotency: unique(), body: { versionId, targetIds: [target.id], mode, publicPath },
+  });
+  async function upload(binary: Buffer) {
+    const session = (await request('/uploads', { method: 'POST', body: { filename: 'site.html', size: binary.length } })).data;
+    expect((await request('/uploads/' + session.id + '/content', { method: 'PUT', binary })).response.ok).toBe(true);
+    const artifact = (await request('/uploads/' + session.id + '/complete', { method: 'POST' })).data;
+    const version = await request(projectPath + '/versions', { method: 'POST', body: { artifactId: artifact.id } });
+    expect(version.response.status).toBe(201);
+    return version.data.id as string;
+  }
+  async function confirmFixture(deploymentId: string) {
+    const now = new Date();
+    await db.deployment.update({ where: { id: deploymentId }, data: { status: 'SUCCESS', finishedAt: now, verifiedAt: now } });
+  }
+  function withHost(url: string, host: string) {
+    return new Promise<{ status?: number; headers: Readonly<Record<string, unknown>>; bytes: Buffer }>((resolve, reject) => {
+      httpGet(url, { headers: { Host: host } }, async response => {
+        try {
+          const chunks: Buffer[] = [];
+          for await (const chunk of response) chunks.push(chunk);
+          resolve({ status: response.statusCode, headers: response.headers, bytes: Buffer.concat(chunks) });
+        } catch (error) { reject(error); }
+      }).on('error', reject);
+    });
+  }
+  try {
+    const originalSettings = (await request(settings)).data;
+    expect((await request(settings, { method: 'PUT', body: { hostname: null } })).response.status).toBe(200);
+    const versionOne = await upload(v1);
+    const versionTwo = await upload(v2);
+    const preview = await submit(versionTwo, 'PREVIEW');
+    expect(preview.response.status).toBe(201);
+    await confirmFixture(preview.data.deployments[0].id);
+    expect((await request(projectPath + '/public-link')).data.path).toBeNull();
+    const first = await submit(versionOne, 'PRODUCTION');
+    expect(first.response.status, JSON.stringify(first.data)).toBe(201);
+    const initial = (await request(projectPath + '/public-link')).data;
+    expect(initial.path).toMatch(/^[a-f0-9]{6}-[a-f0-9]{6}$/);
+    expect(initial.version).toBeNull();
+    expect((await fetch(initial.url)).status).toBe(404);
+
+    await confirmFixture(first.data.deployments[0].id);
+    const response = await fetch(initial.url);
+    expect(response.status).toBe(200);
+    expect(response.headers.get('content-security-policy')).toContain('sandbox allow-scripts');
+    expect(response.headers.get('content-security-policy')).not.toContain('allow-same-origin');
+    expect(response.headers.get('set-cookie')).toBeNull();
+    expect(Buffer.from(await response.arrayBuffer())).toEqual(v1);
+    const partial = await fetch(initial.url, { headers: { Range: 'bytes=3-6' } });
+    expect(partial.status).toBe(206);
+    expect(Buffer.from(await partial.arrayBuffer())).toEqual(v1.subarray(3, 7));
+    expect((await fetch(initial.url, { method: 'HEAD', headers: { 'If-None-Match': response.headers.get('etag')! } })).status).toBe(304);
+
+    const second = await submit(versionTwo, 'PRODUCTION');
+    expect(second.response.status).toBe(201);
+    expect(Buffer.from(await (await fetch(initial.url)).arrayBuffer())).toEqual(v1);
+    await confirmFixture(second.data.deployments[0].id);
+    expect(Buffer.from(await (await fetch(initial.url)).arrayBuffer())).toEqual(v2);
+    const rolledBack = await submit(versionOne, 'PRODUCTION');
+    expect(rolledBack.response.status).toBe(201);
+    await confirmFixture(rolledBack.data.deployments[0].id);
+    expect(Buffer.from(await (await fetch(initial.url)).arrayBuffer())).toEqual(v1);
+
+    const renamed = 'light-' + unique();
+    const rename = await request(projectPath + '/public-link', { method: 'PUT', body: { path: renamed, redirectOld: true } });
+    expect(rename.data).toMatchObject({ path: renamed, version: 1 });
+    const old = await fetch(initial.url + '?from=old', { redirect: 'manual' });
+    expect(old.status).toBe(307);
+    expect(old.headers.get('location')).toBe('/p/' + renamed + '/?from=old');
+    const another = (await request('/projects', { method: 'POST', body: { name: 'Conflicting path fixture', slug: 'conflict-' + unique() } })).data;
+    const collision = await request('/projects/' + another.id + '/public-link', { method: 'PUT', body: { path: renamed } });
+    expect(collision.data.code).toBe('PUBLIC_PATH_IN_USE');
+
+    const domain = 'demo.example.com';
+    expect((await request(settings, { method: 'PUT', body: { hostname: domain } })).response.status).toBe(200);
+    expect((await request(projectPath + '/public-link')).data.url).toBe('https://' + domain + '/' + renamed + '/');
+    const publicEndpoint = origin + '/__published/' + renamed + '/';
+    expect((await fetch(publicEndpoint)).status).toBe(404);
+    const direct = await withHost(publicEndpoint, domain);
+    expect(direct.status).toBe(200);
+    expect(direct.headers['content-security-policy']).toBeUndefined();
+    expect(direct.bytes).toEqual(v1);
+    expect((await withHost(origin + '/__published/api/v1/auth/session', domain)).status).toBe(404);
+    expect((await fetch(rename.data.url)).headers.get('content-security-policy')).toContain('sandbox');
+    expect((await request(settings, { method: 'PUT', body: { hostname: originalSettings.hostname } })).response.status).toBe(200);
+  } finally {
+    await db.$disconnect();
+  }
+}, 30000);

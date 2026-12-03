@@ -10,6 +10,8 @@ import { migrationConfirmation, migrationInput } from './project-migrations.cont
 import { platformUserUpdate } from './platform-operations.controller.ts';
 import { ssoStartInput } from './sso.controller.ts';
 import { providerRecommendationInput, quotaRequest } from './provider-quota.ts';
+import { deploymentRequest } from './deployments.controller.ts';
+import { publishingDomainInput, publicLinkInput } from './public-sites.controller.ts';
 
 type OpenApiSchema = NonNullable<NonNullable<OpenAPIObject['components']>['schemas']>[string];
 
@@ -32,9 +34,9 @@ const bodySchemas: { method: 'post' | 'patch' | 'put'; path: string; schema: z.Z
   { method: 'post', path: '/projects/{id}/targets', schema: z.object({
     accountId: id, name: z.string().optional(), remoteProjectId: z.string().optional(),
   }) },
-  { method: 'post', path: '/projects/{id}/deployments', schema: z.object({
-    versionId: id, targetIds: z.array(id).min(1).max(20), mode: z.enum(['PRODUCTION', 'PREVIEW']).optional(),
-  }) },
+  { method: 'post', path: '/projects/{id}/deployments', schema: deploymentRequest },
+  { method: 'put', path: '/projects/{id}/public-link', schema: publicLinkInput },
+  { method: 'put', path: '/system/publishing-domain', schema: publishingDomainInput },
   { method: 'put', path: '/projects/{id}/github-source', schema: githubSourceInput },
   { method: 'post', path: '/projects/{id}/github-archive', schema: githubArchiveInput },
   { method: 'put', path: backendPath, schema: projectBackendInput },

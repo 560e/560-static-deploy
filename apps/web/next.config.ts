@@ -6,6 +6,7 @@ const config: NextConfig = {
   agentRules: false,
   poweredByHeader: false,
   compress: false,
+  skipTrailingSlashRedirect: true,
   output: "standalone",
   experimental: {
     proxyClientMaxBodySize: 256 * 1024 * 1024,

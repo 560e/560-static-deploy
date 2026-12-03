@@ -24,6 +24,8 @@ import { ProjectMigrationsController } from './project-migrations.controller.ts'
 import { PlatformOperationsController } from './platform-operations.controller.ts';
 import { SsoController } from './sso.controller.ts';
 import { WorkspaceBackupsController } from './workspace-backup.controller.ts';
+import { PublicSitesController } from './public-sites.controller.ts';
+import { publishedSiteMiddleware } from './public-sites-http.ts';
 import { startGitHubPolling } from './github-source.ts';
 
 @Catch()
@@ -77,13 +79,15 @@ async function start() {
   @Module({
     providers: [{ provide: APP, useValue: ctx }],
     controllers: [ProjectAccountsController, ArtifactsController, DeploymentsController, ManagementController, SiteSettingsController,
-      GitHubSourceController, GitHubArchiveController, ProjectBackendController, ProjectMigrationsController, PlatformOperationsController, SsoController, WorkspaceBackupsController],
+      GitHubSourceController, GitHubArchiveController, ProjectBackendController, ProjectMigrationsController, PlatformOperationsController, SsoController,
+      WorkspaceBackupsController, PublicSitesController],
   })
   class AppModule {}
 
   const app = await NestFactory.create(AppModule, { logger: ['error', 'warn'], abortOnError: false });
   app.setGlobalPrefix('api/v1');
   app.useGlobalFilters(new SafeErrorFilter());
+  app.use(publishedSiteMiddleware(ctx));
   app.use((_request: Request, response: Response, next: NextFunction) => {
     response.set({
       'X-Request-Id': randomUUID(),

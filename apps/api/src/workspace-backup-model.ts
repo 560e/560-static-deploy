@@ -5,6 +5,7 @@ import { BackendEnvironment, DeploymentMode } from '@560/database';
 import { z } from 'zod';
 import { hostname, name, routing, slug, uuid } from './common.ts';
 import { invalidBackup } from './workspace-backup-file.ts';
+import { publicSitePath } from './public-sites-routing.ts';
 
 const date = z.iso.datetime().transform(value => new Date(value));
 const remoteId = z.string().min(1).max(256).nullable();
@@ -63,6 +64,9 @@ const project = z.object({
   backends: z.array(z.object({
     environment: z.enum(BackendEnvironment), url: url.refine(value => !/[?#]/.test(value)),
   })).max(2),
+  publicPaths: z.array(z.object({
+    slug: publicSitePath, state: z.enum(['ACTIVE', 'REDIRECT', 'RETIRED']), createdAt: date,
+  })).default([]),
   versions: z.array(version), targets: z.array(target), batches: z.array(batch),
 });
 const bundle = z.object({ kind: z.literal('projects'), artifacts: z.array(artifact), projects: z.array(project).max(10000) });
@@ -99,6 +103,7 @@ export function parseProjectBundle(input: unknown, bytes: number): ProjectBundle
   const value = result.data;
   assertUnique(value.projects.map(row => row.id));
   assertUnique(value.projects.map(row => row.slug));
+  assertUnique(value.projects.flatMap(row => row.publicPaths.map(path => path.slug)));
   assertUnique(value.artifacts.map(row => row.ref));
   assertUnique(value.projects.flatMap(row => row.versions.map(item => item.id)));
   assertUnique(value.projects.flatMap(row => row.targets.map(item => item.id)));
@@ -114,6 +119,7 @@ export function parseProjectBundle(input: unknown, bytes: number): ProjectBundle
   }
   if (total !== bytes) throw invalidBackup();
   for (const row of value.projects) {
+    if (row.publicPaths.length && row.publicPaths.filter(path => path.state === 'ACTIVE').length !== 1) throw invalidBackup();
     const versions = new Set(row.versions.map(item => item.id));
     const targets = new Map(row.targets.map(item => [item.id, item]));
     const deployments = new Map(row.batches.flatMap(batch => batch.deployments.map(deployment => [deployment.id, { ...deployment, versionId: batch.versionId }] as const)));

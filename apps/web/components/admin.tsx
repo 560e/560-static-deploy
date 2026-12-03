@@ -9,6 +9,7 @@ import { canAdmin, formatBytes, formatDate, providerNames, roleNames, type Accou
 import { SsoAccountPanel } from "./sso";
 import { Empty, Field, Header, Loading, Problem, ProviderMark, SectionHead, Status } from "./ui";
 import { WorkspaceBackup } from "./workspace-backup";
+import { PublishingDomainPanel } from "./publishing-links";
 
 function accountIdField(provider: ProviderId) {
   return provider === "vercel" ? {
@@ -498,7 +499,9 @@ export function Developer({ workspace }: { workspace: Workspace }) {
 }
 
 type Theme = "system" | "light" | "dark";
-export function Settings({ workspace, theme, onTheme, siteSettings }: { workspace: Workspace; theme: Theme; onTheme(value: Theme): void; siteSettings?: ReactNode }) {
+export function Settings({ workspace, theme, onTheme, siteSettings, globalAdmin }: {
+  workspace: Workspace; theme: Theme; onTheme(value: Theme): void; siteSettings?: ReactNode; globalAdmin: boolean;
+}) {
   const id = workspace.id;
   const load = useCallback((signal: AbortSignal) => api<Stats>("/system/stats", id, { signal }), [id]);
   const result = useResource(["settings", id], load);
@@ -520,6 +523,7 @@ export function Settings({ workspace, theme, onTheme, siteSettings }: { workspac
       {siteSettings || appearance}
       <div className="page-column">
         {siteSettings && appearance}
+        {globalAdmin && <PublishingDomainPanel workspace={workspace} />}
         <SsoAccountPanel />
         <section className="panel form-panel" aria-label="工作空间">
           <SectionHead title="工作空间" action={<ShieldCheck size={20} aria-hidden="true" />} />
