@@ -1,7 +1,7 @@
 "use client";
 
-import { Globe2, ImageIcon } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { Globe2, ImageIcon, Upload } from "lucide-react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { copyrightOwner, siteAssetMaxBytes, siteSettingsLimits, siteSettingsPath, type SiteSettings } from "../../../packages/site-settings";
 import { api, errorText } from "../lib/api";
@@ -25,7 +25,7 @@ export function SiteCopyright({ text, className }: { text: string; className: st
 export function SiteSettingsPanel({ settings, error, reload, onSaved }: {
   settings?: SiteSettings; error?: string; reload(): void; onSaved: ApplySettings;
 }) {
-  return <section className="panel form-panel" aria-label="站点设置">
+  return <section className="panel form-panel site-settings-panel" aria-label="站点设置">
     <SectionHead title="站点设置" description="登录页和管理台共用这些设置。" action={<Globe2 size={20} aria-hidden="true" />} />
     <Problem message={error} retry={reload} />
     {settings ? <>
@@ -76,6 +76,7 @@ function SiteSettingsForm({ settings, onSaved }: { settings: SiteSettings; onSav
 
 function SiteAssetSettings({ kind, url, onSaved }: { kind: "logo" | "icon"; url?: string | null; onSaved: ApplySettings }) {
   const input = useRef<HTMLInputElement>(null);
+  const helpId = useId();
   const [draft, setDraft] = useState<{ file: File; preview: string }>();
   const [busy, setBusy] = useState<"upload" | "remove">();
   const [error, setError] = useState("");
@@ -126,21 +127,27 @@ function SiteAssetSettings({ kind, url, onSaved }: { kind: "logo" | "icon"; url?
     }
   }
 
-  return <fieldset className="field-group site-asset" disabled={Boolean(busy)}>
-    <legend>{label}</legend>
-    <div className="site-asset-content">
-      <div className="site-asset-preview">{preview ? <img src={preview} alt={label + "预览"} /> : <><ImageIcon size={22} aria-hidden="true" />默认</>}</div>
-      <div className="field-group-body">
-        <Field label="选择文件" help={"支持 " + formats + "，最大 " + limit + "。"}>
-          <input ref={input} type="file" accept={".png,.jpg,.jpeg,.webp" + (icon ? ",.ico" : "")} onChange={event => choose(event.currentTarget.files?.[0])} />
-        </Field>
-        <Problem message={error} />
-        {notice && <div className="notice good" role="status">{notice}</div>}
-        <div className="inline-actions">
-          <Button type="button" disabled={!draft} onClick={() => void save("PUT")}>{busy === "upload" ? "正在上传…" : (url ? "更换" : "上传") + actionName}</Button>
-          {url && <Button type="button" variant="ghost" onClick={() => void save("DELETE")}>{busy === "remove" ? "正在移除…" : "移除" + actionName}</Button>}
-        </div>
-      </div>
+  return <div className="site-asset" role="group" aria-label={label}>
+    <div className="site-asset-preview">{preview ? <img src={preview} alt={label + "预览"} /> : <ImageIcon size={19} aria-hidden="true" />}</div>
+    <div className="site-asset-info">
+      <strong>{label}</strong>
+      <small className="field-help" id={helpId}>{formats} · 最大 {limit}</small>
+      {draft && <small className="site-asset-filename" title={draft.file.name}>{draft.file.name}</small>}
     </div>
-  </fieldset>;
+    <div className="inline-actions site-asset-actions">
+      <label className="button secondary compact site-asset-picker">
+        <Upload size={13} aria-hidden="true" /><span>选择文件</span>
+        <input ref={input} aria-label="选择文件" aria-describedby={helpId} type="file" disabled={Boolean(busy)}
+          accept={".png,.jpg,.jpeg,.webp" + (icon ? ",.ico" : "")} onChange={event => choose(event.currentTarget.files?.[0])} />
+      </label>
+      <Button type="button" size="compact" disabled={Boolean(busy) || !draft} onClick={() => void save("PUT")}>
+        {busy === "upload" ? "正在上传…" : (url ? "更换" : "上传") + actionName}
+      </Button>
+      {url && <Button type="button" size="compact" variant="ghost" disabled={Boolean(busy)} onClick={() => void save("DELETE")}>
+        {busy === "remove" ? "正在移除…" : "移除" + actionName}
+      </Button>}
+    </div>
+    <Problem message={error} />
+    {notice && <div className="notice good" role="status">{notice}</div>}
+  </div>;
 }

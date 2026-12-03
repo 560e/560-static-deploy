@@ -80,3 +80,37 @@ for (const width of [1440, 390]) {
     expect(await page.locator('main').evaluate(element => element.scrollWidth)).toBeLessThanOrEqual(width);
   });
 }
+
+for (const width of [1440, 1024, 390, 320]) {
+  test('settings controls and upload rows stay compact and aligned at ' + width + 'px', async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await stubWorkspace(page);
+    await page.route('**/api/v1/system/publishing-domain', route => route.fulfill({ json: {
+      hostname: 'demo.560e.com', baseUrl: 'https://demo.560e.com/',
+    } }));
+    await page.goto('/settings');
+
+    const title = page.getByLabel('站点标题', { exact: true });
+    const domain = page.getByRole('region', { name: '统一发布域名' });
+    await expect(domain.getByLabel('发布域名', { exact: true })).toHaveValue('demo.560e.com');
+    const field = (await domain.getByLabel('发布域名', { exact: true }).boundingBox())!;
+    const save = (await domain.getByRole('button', { name: '保存发布域名' }).boundingBox())!;
+    const titleBox = (await title.boundingBox())!;
+    expect(field.height).toBe(titleBox.height);
+    expect(field.height).toBeLessThanOrEqual(width <= 620 ? 42 : 38);
+    if (save.x > field.x) {
+      expect(Math.abs(save.y + save.height - field.y - field.height)).toBeLessThanOrEqual(1);
+    } else {
+      expect(save.y).toBeGreaterThanOrEqual(field.y + field.height);
+    }
+
+    const logo = page.getByRole('group', { name: '站点 Logo', exact: true });
+    const fileName = '超长的品牌图片名称'.repeat(8) + '.png';
+    await logo.getByLabel('选择文件', { exact: true }).setInputFiles({
+      name: fileName, mimeType: 'image/png', buffer: Buffer.from('layout-fixture'),
+    });
+    await expect(logo.getByText(fileName, { exact: true })).toBeVisible();
+    await expect(logo.getByRole('button', { name: '上传 Logo' })).toBeEnabled();
+    expect(await page.locator('main').evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+  });
+}

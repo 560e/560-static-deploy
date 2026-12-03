@@ -1,7 +1,7 @@
 "use client";
 
 import { Globe2 } from "lucide-react";
-import { type FormEvent, useCallback, useEffect, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useId, useState } from "react";
 import { api, errorText, useDeploymentUpdates, useResource } from "../lib/api";
 import { canWrite, type Workspace } from "../lib/models";
 import { External, Field, Loading, Problem, SectionHead } from "./ui";
@@ -29,6 +29,7 @@ export function PublishingDomainPanel({ workspace }: { workspace: Workspace }) {
   const [failure, setFailure] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
+  const helpId = useId();
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -41,15 +42,16 @@ export function PublishingDomainPanel({ workspace }: { workspace: Workspace }) {
     finally { setBusy(false); }
   }
 
-  return <section className="panel form-panel" aria-label="统一发布域名">
+  return <section className="panel form-panel settings-domain" aria-label="统一发布域名">
     <SectionHead title="统一发布域名" action={<Globe2 size={20} aria-hidden="true" />} />
     <Problem message={result.error ?? failure} retry={result.error ? result.reload : undefined} />
-    {result.data ? <form className="stack" key={result.data.hostname ?? ""} onSubmit={save}>
-      <Field label="发布域名" help="填入已在平台入口配置 DNS 和 HTTPS 的域名。留空时，使用控制台的 /p/ 隔离地址。">
+    {result.data ? <form className="settings-domain-form" key={result.data.hostname ?? ""} onSubmit={save}>
+      <Field label="发布域名">
         <input name="hostname" defaultValue={result.data.hostname ?? ""} maxLength={253} placeholder="demo.560e.com"
-          autoComplete="off" spellCheck={false} disabled={busy} />
+          aria-describedby={helpId} autoComplete="off" spellCheck={false} disabled={busy} />
       </Field>
       <div className="form-actions"><button className="button primary" disabled={busy}>{busy ? "保存中…" : "保存发布域名"}</button></div>
+      <small className="field-help" id={helpId}>填入已配置 DNS 和 HTTPS 的域名，留空使用控制台的 /p/ 地址。</small>
       {notice && <div className="notice good" role="status">{notice}</div>}
     </form> : result.loading && <Loading />}
   </section>;

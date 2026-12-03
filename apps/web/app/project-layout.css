@@ -24,7 +24,7 @@
 .dashboard-projects .compact-list a { min-height: 52px; }
 .dashboard-recent { container-type: inline-size; }
 
-.project-catalog-toolbar { padding: 10px 12px; }
+.project-catalog-toolbar { padding: 8px 10px; }
 .project-catalog-toolbar .search { max-width: 430px; }
 .project-catalog .project-list { gap: 0; }
 .project-catalog .project-list > li + li { border-top: 1px solid var(--line); }
@@ -33,7 +33,7 @@
   grid-template-areas: "cover cover" "identity identity" "meta state";
   grid-template-columns: minmax(0, 1fr) auto;
   grid-template-rows: auto 1fr auto;
-  gap: 11px 6px;
+  gap: 8px 6px;
   height: 100%;
   padding: 10px;
 }
@@ -50,9 +50,9 @@
 .project-catalog-row {
   grid-template-areas: "icon identity meta state";
   grid-template-columns: auto minmax(0, 1.25fr) minmax(0, .75fr) auto;
-  gap: 8px 14px;
+  gap: 6px 10px;
   align-items: center;
-  padding: 13px 16px;
+  padding: 9px 12px;
   border-radius: var(--radius);
 }
 .project-catalog-row:hover { background: var(--raised); }
@@ -67,12 +67,12 @@
 .project-catalog-state { grid-area: state; display: flex; align-self: center; align-items: center; gap: 6px; }
 
 .project-tabs { max-width: 100%; justify-self: start; }
-.project-tabs > button { min-height: 40px; }
+.project-tabs > button { min-height: var(--button-height, 40px); }
 .project-detail-summary { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.project-detail-summary > div { padding: 13px 15px; }
+.project-detail-summary > div { padding: 10px 12px; }
 .project-detail-summary > div + div { border-inline-start: 1px solid var(--line); }
 .project-detail-summary dt, .project-properties dt, .project-versions time { color: var(--muted); font-size: 12px; }
-.project-detail-summary dd { font-size: 24px; line-height: 1.25; font-weight: 750; font-variant-numeric: tabular-nums; }
+.project-detail-summary dd { font-size: 21px; line-height: 1.25; font-weight: 750; font-variant-numeric: tabular-nums; }
 .project-properties > div {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.65fr);

@@ -511,38 +511,40 @@ export function Settings({ workspace, theme, onTheme, siteSettings, globalAdmin 
     <div className="theme-options" role="group" aria-label="显示主题">
       {themes.map(({ id, label, icon: Icon }) => (
         <button className={"theme-option" + (theme === id ? " active" : "")} key={id} type="button" aria-pressed={theme === id} onClick={() => onTheme(id)}>
-          <span className={"appearance-sample " + id} aria-hidden="true"><span /></span>
           <span className="appearance-label"><Icon size={14} aria-hidden="true" />{label}</span>
         </button>
       ))}
     </div>
   </section>;
+  const columns = siteSettings ? "page-columns" : "page-columns equal-columns";
   return <>
     <Header title="系统设置" description="查看工作空间信息、资源用量并调整显示偏好。" />
-    <div className={siteSettings ? "page-columns" : "page-columns equal-columns"}>
+    <div className={columns}>
       {siteSettings || appearance}
       <div className="page-column">
         {siteSettings && appearance}
         {globalAdmin && <PublishingDomainPanel workspace={workspace} />}
         <SsoAccountPanel />
-        <section className="panel form-panel" aria-label="工作空间">
-          <SectionHead title="工作空间" action={<ShieldCheck size={20} aria-hidden="true" />} />
-          <dl className="admin-facts">
-            <div><dt>工作空间名称</dt><dd>{workspace.name}</dd></div>
-            <div><dt>当前角色</dt><dd>{roleNames[workspace.role] ?? workspace.role}</dd></div>
-            <div><dt>工作空间 ID</dt><dd><code>{workspace.id}</code></dd></div>
-          </dl>
-        </section>
-        <section className="panel form-panel" aria-label="资源用量">
-          <SectionHead title="资源用量" />
-          <Problem message={result.error} retry={result.reload} />
-          {result.loading && !result.data ? <Loading /> : result.data && <dl className="admin-facts">
-            <div><dt><HardDrive size={16} aria-hidden="true" />产物存储</dt><dd>{formatBytes(result.data.storageBytes)}</dd></div>
-            <div><dt><Server size={16} aria-hidden="true" />可用托管平台</dt><dd>{result.data.providers ?? "—"}</dd></div>
-            <div><dt><Activity size={16} aria-hidden="true" />发布成功率</dt><dd>{result.data.successRate != null ? new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 1 }).format(result.data.successRate) + "%" : "—"}</dd></div>
-          </dl>}
-        </section>
       </div>
+    </div>
+    <div className={columns}>
+      <section className="panel form-panel" aria-label="工作空间">
+        <SectionHead title="工作空间" action={<ShieldCheck size={20} aria-hidden="true" />} />
+        <dl className="admin-facts">
+          <div><dt>工作空间名称</dt><dd>{workspace.name}</dd></div>
+          <div><dt>当前角色</dt><dd>{roleNames[workspace.role] ?? workspace.role}</dd></div>
+          <div><dt>工作空间 ID</dt><dd><code>{workspace.id}</code></dd></div>
+        </dl>
+      </section>
+      <section className="panel form-panel" aria-label="资源用量">
+        <SectionHead title="资源用量" />
+        <Problem message={result.error} retry={result.reload} />
+        {result.loading && !result.data ? <Loading /> : result.data && <dl className="admin-facts">
+          <div><dt><HardDrive size={16} aria-hidden="true" />产物存储</dt><dd>{formatBytes(result.data.storageBytes)}</dd></div>
+          <div><dt><Server size={16} aria-hidden="true" />可用托管平台</dt><dd>{result.data.providers ?? "—"}</dd></div>
+          <div><dt><Activity size={16} aria-hidden="true" />发布成功率</dt><dd>{result.data.successRate != null ? new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 1 }).format(result.data.successRate) + "%" : "—"}</dd></div>
+        </dl>}
+      </section>
     </div>
     <AdminOperations key={workspace.id} workspace={workspace} />
   </>;
