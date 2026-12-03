@@ -8,6 +8,7 @@ import { githubArchiveInput } from './github-archive.ts';
 import { projectBackendCheckInput, projectBackendInput, projectBackendPatchInput, projectBackendResponse } from './project-backend.controller.ts';
 import { migrationConfirmation, migrationInput } from './project-migrations.controller.ts';
 import { platformUserUpdate } from './platform-operations.controller.ts';
+import { ssoStartInput } from './sso.controller.ts';
 import { providerRecommendationInput, quotaRequest } from './provider-quota.ts';
 
 type OpenApiSchema = NonNullable<NonNullable<OpenAPIObject['components']>['schemas']>[string];
@@ -17,6 +18,7 @@ const routing = z.enum(['STATIC', 'SPA']);
 const backendPath = '/projects/{id}/backend';
 const bodySchemas: { method: 'post' | 'patch' | 'put'; path: string; schema: z.ZodType }[] = [
   { method: 'post', path: '/auth/login', schema: loginInput },
+  { method: 'post', path: '/auth/sso/start', schema: ssoStartInput },
   { method: 'post', path: '/projects', schema: z.object({
     name: z.string().min(1).max(120), slug: z.string().min(1).max(49), description: z.string().optional(), routing: routing.optional(),
     tags: z.array(z.string()).optional(), categoryId: id.nullable().optional(),

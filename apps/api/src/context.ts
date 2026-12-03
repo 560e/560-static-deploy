@@ -17,9 +17,8 @@ type Session = { user: Actor; sessionId?: string; apiTokenId?: string; tokenWork
 export type Identity = Session & { workspaceId: string; role: Role };
 type AuditDatabase = Pick<PrismaClient, 'auditLog'>;
 
-function cookie(request: Request) {
-  const value = request.headers.cookie?.split(';').map(part => part.trim()).find(part => part.startsWith(sessionCookie + '='))?.slice(sessionCookie.length + 1);
-  return value && tokenPattern.test(value) ? value : undefined;
+export function readCookie(request: Request, name: string) {
+  return request.headers.cookie?.split(';').map(part => part.trim()).find(part => part.startsWith(name + '='))?.slice(name.length + 1);
 }
 
 export class ApiContext {
@@ -75,10 +74,14 @@ export class ApiContext {
     this.dummyDigest ??= passwordHash(opaqueToken());
     const valid = await passwordMatches(user?.passwordHash ?? await this.dummyDigest, data.password);
     if (!user?.active || !valid) throw new ApiError(401, 'INVALID_LOGIN', '账号或密码错误');
-    const token = opaqueToken('ds_');
-    await this.db.userSession.create({ data: { userId: user.id, digest: tokenHash(token), expiresAt: new Date(Date.now() + sessionAgeMs) } });
-    response.cookie(sessionCookie, token, { httpOnly: true, secure: this.publicOrigin.protocol === 'https:', sameSite: 'lax', path: '/', maxAge: sessionAgeMs });
+    await this.createSession(response, user.id);
     return this.sessionPayload({ user });
+  }
+
+  async createSession(response: Response, userId: string) {
+    const token = opaqueToken('ds_');
+    await this.db.userSession.create({ data: { userId, digest: tokenHash(token), expiresAt: new Date(Date.now() + sessionAgeMs) } });
+    response.cookie(sessionCookie, token, { httpOnly: true, secure: this.publicOrigin.protocol === 'https:', sameSite: 'lax', path: '/', maxAge: sessionAgeMs });
   }
 
   async authenticate(request: Request): Promise<Session> {
@@ -92,8 +95,8 @@ export class ApiContext {
       if (token) return { user: token.user, apiTokenId: token.id, tokenWorkspace: token.workspaceId, tokenScopes: token.scopes };
     } else {
       this.csrf(request);
-      const value = cookie(request);
-      const session = value ? await this.db.userSession.findFirst({
+      const value = readCookie(request, sessionCookie);
+      const session = value && tokenPattern.test(value) ? await this.db.userSession.findFirst({
         where: { digest: tokenHash(value), revokedAt: null, expiresAt: { gt: new Date() }, user: { active: true } },
         include: { user: { select: actorSelect } },
       }) : null;

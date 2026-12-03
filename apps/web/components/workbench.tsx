@@ -4,7 +4,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { Activity, ArrowRight, ArrowUpRight, BookOpen, Boxes, ChevronDown, ChevronRight, CircleUserRound, Ellipsis, KeyRound, LayoutGrid, LogOut, Moon, Server, Settings2, Sun, UsersRound, X } from "lucide-react";
+import { Activity, ArrowRight, ArrowUpRight, BookOpen, Boxes, ChevronDown, ChevronRight, CircleUserRound, Ellipsis, KeyRound, LayoutGrid, LogOut, Moon, QrCode, Server, Settings2, Sun, UsersRound, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
@@ -21,6 +21,7 @@ import { Dashboard, ProjectDetail, Projects } from "./projects";
 import { PlatformOperations } from "./platform-operations";
 import { ReleaseWizard } from "./release-wizard";
 import { SiteCopyright, SiteSettingsPanel } from "./site-settings";
+import { SsoAccountPanel, useSso } from "./sso";
 import { Brand, Empty, Field, Loading, Problem } from "./ui";
 
 const navigation = [
@@ -57,6 +58,7 @@ const credentials = z.object({
 });
 
 function Login({ settings, onSuccess }: { settings: SiteSettings; onSuccess(session: Session): void }) {
+  const sso = useSso("LOGIN");
   const { register, handleSubmit, setError, formState: { errors, isSubmitting } } = useForm<z.input<typeof credentials>, unknown, z.output<typeof credentials>>({
     resolver: zodResolver(credentials),
     defaultValues: { account: "", password: "" },
@@ -72,17 +74,23 @@ function Login({ settings, onSuccess }: { settings: SiteSettings; onSuccess(sess
       <div className="login-form-wrap">
         <h1>登录工作台</h1>
         <p>管理你的静态站点、版本和托管目标。</p>
-        <form className="stack" noValidate onSubmit={submit}>
-          <fieldset className="field-group">
-            <legend>工作台账号</legend>
-            <div className="field-group-body">
-              <Field label="邮箱或用户名"><input required aria-invalid={Boolean(errors.account)} autoComplete="username" autoCapitalize="none" spellCheck={false} placeholder="输入邮箱或用户名" {...register("account")} /></Field>
-              <Field label="密码"><input type="password" required aria-invalid={Boolean(errors.password)} autoComplete="current-password" placeholder="输入密码" {...register("password")} /></Field>
-            </div>
-          </fieldset>
-          <Problem message={errors.account?.message ?? errors.password?.message ?? errors.root?.server?.message} />
-          <Button variant="primary" type="submit" className="login-submit" disabled={isSubmitting}>{isSubmitting ? "登录中…" : "登录"}<ArrowRight size={17} /></Button>
-        </form>
+        <div className="stack">
+          <Problem message={sso.problem} />
+          <form className="stack" noValidate onSubmit={submit}>
+            <fieldset className="field-group">
+              <legend>工作台账号</legend>
+              <div className="field-group-body">
+                <Field label="邮箱或用户名"><input required aria-invalid={Boolean(errors.account)} autoComplete="username" autoCapitalize="none" spellCheck={false} placeholder="输入邮箱或用户名" {...register("account")} /></Field>
+                <Field label="密码"><input type="password" required aria-invalid={Boolean(errors.password)} autoComplete="current-password" placeholder="输入密码" {...register("password")} /></Field>
+              </div>
+            </fieldset>
+            <Problem message={errors.account?.message ?? errors.password?.message ?? errors.root?.server?.message} />
+            <Button variant="primary" type="submit" className="login-submit" disabled={isSubmitting || sso.starting}>{isSubmitting ? "登录中…" : "登录"}<ArrowRight size={17} /></Button>
+          </form>
+          {sso.status.data?.enabled && <Button disabled={isSubmitting || sso.starting} onClick={() => void sso.start({ mode: "LOGIN" })}>
+            <QrCode size={17} aria-hidden="true" />{sso.starting ? "正在跳转…" : "五六零微信扫码登录"}
+          </Button>}
+        </div>
       </div>
       <SiteCopyright className="login-footer" text={settings.copyrightText} />
     </div>
@@ -189,6 +197,7 @@ export function Workbench({ initialSiteSettings }: { initialSiteSettings: SiteSe
     <Brand large settings={settings} />
     <Empty title="暂无可用工作空间" description="请联系管理员加入工作空间。" action={<button className="button secondary" onClick={() => void logout()} disabled={logoutBusy}>退出登录</button>} />
     <Problem message={logoutError} />
+    <SsoAccountPanel />
     {siteSettingsPanel}
     <SiteCopyright className="login-footer" text={settings.copyrightText} />
   </main></>;

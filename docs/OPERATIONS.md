@@ -21,6 +21,16 @@
 
 升级应用密钥时，将新密钥设为当前版本，把旧密钥按版本保留在 `APP_PREVIOUS_KEYS`，并重启 API 和 Worker。以相同配置执行 `pnpm keys:rotate`，凭证和签名密钥会逐批重加密。核对备份仍能使用对应旧密钥恢复后，再从运行环境移除旧密钥。
 
+## 五六零 SSO 公众号扫码登录
+
+在五六零账号中心登记静态发布平台专用的机密 OIDC 应用，启用 Authorization Code 和 S256，并为该应用启用正式微信公众号提供方。精确登记 `${PUBLIC_ORIGIN}/api/v1/auth/sso/callback` 为回调。账号中心的现有 Canvas 正式提供方限定其专用应用，演示入口已停止服务。静态发布应用需要账号中心提供可用的正式授权路径。 [五六零 SSO discovery](https://auth.560e.com/.well-known/openid-configuration)
+
+API 读取 `SSO_ISSUER`、`SSO_CLIENT_ID`、`SSO_CLIENT_SECRET` 和 `SSO_WECHAT_PROVIDER`。issuer 使用 `https://auth.560e.com`，提供方填写此应用获准使用的名称。Compose 从部署环境注入，systemd API 可使用 `/etc/560deploy/sso.env`。回调路由的代理日志应省略查询参数。本地替身联调可设置 `SSO_ALLOW_HTTP_LOOPBACK=true`，HTTP 只用于环回地址。
+
+先用已有工作台账号登录，在「系统设置」中验证工作台密码并绑定微信。完成关联后，可从登录页打开账号中心的微信公众号扫码页面。首次扫码关注和已关注后扫码均由账号中心处理。本地账号继续使用自身的工作空间和权限。正式验收使用已关注与未关注的测试微信账号分别完成绑定、退出和重新扫码登录。
+
+需要紧急关闭扫码入口时，从 API 运行环境移除 SSO 配置并重启 API。需要解除个别用户的绑定时，由运维暂停 API，核对本地用户 ID 与 issuer，在同一数据库事务中移除对应的 `sso_identities` 记录、撤销其工作台会话并记录审计，再恢复 API。该用户可以使用工作台密码登录并重新绑定。
+
 ## 站点设置与托管 DNS
 
 平台管理员可在「系统设置」的「站点设置」下上传或移除 Logo 和浏览器标签页图标。Logo 允许 PNG、JPEG、WebP，单文件最大 1 MiB。图标另外支持 ICO，单文件最大 256 KiB。图片随站点设置进入 PostgreSQL 备份。

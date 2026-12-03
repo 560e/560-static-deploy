@@ -55,6 +55,7 @@ model User {
   createdAt    DateTime          @default(now()) @db.Timestamptz
   memberships  WorkspaceMember[]
   sessions     UserSession[]
+  ssoIdentities SsoIdentity[]
   tokens       ApiToken[]
 
   @@map("users")
@@ -249,6 +250,17 @@ model GithubSource {
   @@unique([workspaceId, projectId])
   @@index([autoSync, nextSyncAt, leaseUntil])
   @@map("github_sources")
+}
+
+model SsoIdentity {
+  identityHash String   @id @db.VarChar(64)
+  issuer       String   @db.VarChar(255)
+  userId       String   @db.Uuid
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt    DateTime @default(now()) @db.Timestamptz
+
+  @@unique([userId, issuer])
+  @@map("sso_identities")
 }
 
 model GithubArchive {

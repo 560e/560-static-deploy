@@ -6,6 +6,7 @@ import { Activity, BookOpen, CheckCircle2, Cloud, Code2, Copy, Eye, EyeOff, Hard
 import { type FormEvent, type ReactNode, useCallback, useState } from "react";
 import { api, errorText, items, useResource } from "../lib/api";
 import { canAdmin, formatBytes, formatDate, providerNames, roleNames, type Account, type ApiToken, type Member, type Provider, type ProviderId, type Stats, type Workspace } from "../lib/models";
+import { SsoAccountPanel } from "./sso";
 import { Empty, Field, Header, Loading, Problem, ProviderMark, SectionHead, Status } from "./ui";
 
 function accountIdField(provider: ProviderId) {
@@ -513,6 +514,7 @@ export function Settings({ workspace, theme, onTheme, siteSettings }: { workspac
       {siteSettings || appearance}
       <div className="page-column">
         {siteSettings && appearance}
+        <SsoAccountPanel />
         <section className="panel form-panel" aria-label="工作空间">
           <SectionHead title="工作空间" action={<ShieldCheck size={20} aria-hidden="true" />} />
           <dl className="admin-facts">

@@ -13,6 +13,7 @@ Environment=PATH=/opt/560deploy-node/bin:/usr/local/bin:/usr/bin:/bin
 Environment=COREPACK_HOME=/opt/560deploy-corepack
 EnvironmentFile=/etc/560deploy/common.env
 EnvironmentFile=-/etc/560deploy/bootstrap.env
+EnvironmentFile=-/etc/560deploy/sso.env
 ExecStart=/opt/560deploy-node/bin/pnpm api
 Restart=on-failure
 RestartSec=5

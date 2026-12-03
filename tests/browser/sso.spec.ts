@@ -1,0 +1,132 @@
+import { expect, test, type Page } from '@playwright/test';
+import { defaultSiteSettings } from '../../packages/site-settings.js';
+
+const memberSession = {
+  user: { id: 'sso-member', email: 'sso-member@deploy.test', globalAdmin: false },
+  workspaces: [{ id: 'sso-workspace', name: '扫码验收', role: 'MEMBER' }],
+};
+const authorizationUrl = 'https://sso-provider.test/authorize?state=fixture';
+
+async function stubSso(page: Page, options: { session?: typeof memberSession; enabled?: boolean; linked?: boolean } = {}) {
+  await page.route('**/api/v1/**', route => route.fulfill({ json: { items: [] } }));
+  await page.route('**/api/v1/system/site-settings', route => route.fulfill({ json: defaultSiteSettings }));
+  await page.route('**/api/v1/auth/session', route => options.session
+    ? route.fulfill({ json: options.session })
+    : route.fulfill({ status: 401 }));
+  await page.route('**/api/v1/auth/sso', route => route.fulfill({ json: {
+    enabled: options.enabled ?? true, linked: options.linked ?? false,
+  } }));
+}
+
+async function stubAuthorization(page: Page) {
+  await page.route(authorizationUrl, route => route.fulfill({ body: '扫码授权测试页', contentType: 'text/plain; charset=utf-8' }));
+  await page.route('**/api/v1/auth/sso/start', route => route.fulfill({ json: { authorizationUrl } }));
+}
+
+test('scan login opens the provider authorization page without a password', async ({ page }) => {
+  await stubSso(page);
+  await stubAuthorization(page);
+  await page.goto('/');
+  await expect(page.getByRole('button', { name: '登录', exact: true })).toBeEnabled();
+
+  const start = page.waitForRequest('**/api/v1/auth/sso/start');
+  await page.getByRole('button', { name: '五六零微信扫码登录' }).click();
+  const request = await start;
+  expect(request.method()).toBe('POST');
+  expect(request.postDataJSON()).toEqual({ mode: 'LOGIN' });
+  await expect(page).toHaveURL(authorizationUrl);
+  await expect(page.getByText('扫码授权测试页')).toBeVisible();
+});
+
+test('local development can open a loopback provider authorization page', async ({ page }) => {
+  await stubSso(page);
+  const loopbackUrl = 'http://localhost:45794/authorize?state=fixture';
+  await page.route(loopbackUrl, route => route.fulfill({ body: '本地扫码授权测试页', contentType: 'text/plain; charset=utf-8' }));
+  await page.route('**/api/v1/auth/sso/start', route => route.fulfill({ json: { authorizationUrl: loopbackUrl } }));
+  await page.goto('/');
+  await page.getByRole('button', { name: '五六零微信扫码登录' }).click();
+  await expect(page).toHaveURL(loopbackUrl);
+  await expect(page.getByText('本地扫码授权测试页')).toBeVisible();
+});
+
+test('password login remains available when scan login is disabled', async ({ page }) => {
+  await stubSso(page, { enabled: false });
+  await page.route('**/api/v1/auth/login', route => route.fulfill({ json: memberSession }));
+  const status = page.waitForResponse('**/api/v1/auth/sso');
+  await page.goto('/projects');
+  await status;
+  await expect(page.getByRole('button', { name: '五六零微信扫码登录' })).toBeHidden();
+
+  await page.getByLabel('邮箱或用户名').fill(memberSession.user.email);
+  await page.getByLabel('密码').fill('fixture-password');
+  const signIn = page.waitForRequest('**/api/v1/auth/login');
+  await page.getByRole('button', { name: '登录', exact: true }).click();
+  expect((await signIn).postDataJSON()).toEqual({ email: memberSession.user.email, password: 'fixture-password' });
+  await expect(page.getByRole('heading', { name: '项目', exact: true })).toBeVisible();
+});
+
+test('a non-HTTPS authorization address leaves password login available', async ({ page }) => {
+  await stubSso(page);
+  const insecureUrl = 'http://sso-provider.test/authorize';
+  await page.route(insecureUrl, route => route.abort());
+  await page.route('**/api/v1/auth/sso/start', route => route.fulfill({ json: { authorizationUrl: insecureUrl } }));
+  await page.goto('/');
+  await page.getByRole('button', { name: '五六零微信扫码登录' }).click();
+  await expect(page.getByRole('alert').filter({ hasText: '无法发起五六零授权' })).toBeVisible();
+  await expect(page).toHaveURL(/\/$/);
+  await expect(page.getByRole('button', { name: '登录', exact: true })).toBeEnabled();
+});
+
+test('an unlinked scan directs the user to link a local account after password login', async ({ page }) => {
+  await stubSso(page);
+  await page.goto('/?sso=unlinked');
+  await expect(page.getByRole('alert').filter({ hasText: /尚未绑定.*密码登录.*系统设置/ })).toBeVisible();
+  await expect(page.getByLabel('邮箱或用户名')).toBeVisible();
+});
+
+test('a workspace member sends their current password only in the binding request', async ({ page }) => {
+  await stubSso(page, { session: memberSession });
+  await stubAuthorization(page);
+  await page.goto('/settings');
+  const panel = page.getByRole('region', { name: '五六零账号' });
+  const input = panel.getByLabel('当前密码');
+  await expect(input).toHaveAttribute('type', 'password');
+  await input.fill('fixture-current-password');
+
+  const start = page.waitForRequest('**/api/v1/auth/sso/start');
+  await panel.getByRole('button', { name: '扫码绑定' }).click();
+  const request = await start;
+  expect(request.method()).toBe('POST');
+  expect(request.postDataJSON()).toEqual({ mode: 'LINK', password: 'fixture-current-password' });
+  expect(new URL(request.url()).search).toBe('');
+  await expect(page).toHaveURL(authorizationUrl);
+});
+
+test('a rejected binding password is cleared so the member can retry', async ({ page }) => {
+  await stubSso(page, { session: memberSession });
+  await page.route('**/api/v1/auth/sso/start', route => route.fulfill({ status: 401, json: { code: 'INVALID_LOGIN' } }));
+  await page.goto('/settings');
+  const panel = page.getByRole('region', { name: '五六零账号' });
+  const input = panel.getByLabel('当前密码');
+  await input.fill('fixture-wrong-password');
+  await panel.getByRole('button', { name: '扫码绑定' }).click();
+  await expect(panel.getByRole('alert')).toContainText('无法验证当前密码');
+  await expect(input).toHaveValue('');
+  await expect(panel.getByRole('button', { name: '扫码绑定' })).toBeEnabled();
+});
+
+test('binding conflict is announced and leaves the member able to try again', async ({ page }) => {
+  await stubSso(page, { session: memberSession });
+  await page.goto('/settings?sso=conflict');
+  const panel = page.getByRole('region', { name: '五六零账号' });
+  await expect(panel.getByRole('alert')).toContainText('绑定冲突');
+  await expect(panel.getByRole('button', { name: '扫码绑定' })).toBeEnabled();
+});
+
+test('binding success is visible even without a workspace', async ({ page }) => {
+  await stubSso(page, { session: { ...memberSession, workspaces: [] }, linked: true });
+  await page.goto('/settings?sso=linked');
+  const panel = page.getByRole('region', { name: '五六零账号' });
+  await expect(panel.getByRole('status')).toContainText('已绑定');
+  await expect(panel.getByLabel('当前密码')).toBeHidden();
+});

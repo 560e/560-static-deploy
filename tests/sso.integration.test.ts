@@ -1,0 +1,282 @@
+import { afterAll, beforeAll, expect, test } from 'vitest';
+import { spawn, type ChildProcess } from 'node:child_process';
+import { createHash, generateKeyPairSync, randomUUID, sign } from 'node:crypto';
+import { once } from 'node:events';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { createServer, type Server } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { text } from 'node:stream/consumers';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { createDatabase } from '../packages/database/src/index.ts';
+import { passwordHash } from '../packages/security/src/index.ts';
+
+const database = process.env.TEST_DATABASE_URL;
+const redis = process.env.TEST_REDIS_URL;
+const enabled = Boolean(database && redis);
+const port = Number(process.env.TEST_SSO_API_PORT ?? '45630');
+const origin = 'http://127.0.0.1:' + port;
+const api = origin + '/api/v1';
+const redirectUri = api + '/auth/sso/callback';
+const clientId = 'sso-fixture-client';
+const clientSecret = 'sso-fixture-secret';
+const provider = 'wechat-identity';
+const sessionCookie = 'deploy560_session';
+const password = 'local-fixture-password';
+const fixtureName = 'sso-' + randomUUID().slice(0, 8);
+const email = fixtureName + '@deploy.test';
+type IdentityClaims = { nonce?: string; sub?: string; email?: string };
+type TokenFixture = { claims?: IdentityClaims; invalidSignature?: boolean };
+const codes = new Map<string, TokenFixture & { challenge: string; nonce: string }>();
+let issuer = '';
+let issuerServer: Server | undefined;
+let exchanges = 0;
+let server: ChildProcess | undefined;
+let storage: string | undefined;
+
+async function startIssuer() {
+  const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const kid = 'fixture-key';
+  const jwk = { ...publicKey.export({ format: 'jwk' }), kid, alg: 'RS256', use: 'sig' };
+  issuerServer = createServer(async (req, res) => {
+    const json = (status: number, body: unknown) => res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(body));
+    if (req.method === 'GET' && req.url === '/.well-known/openid-configuration') {
+      return json(200, {
+        issuer, authorization_endpoint: issuer + '/login/oauth/authorize', token_endpoint: issuer + '/api/login/oauth/access_token',
+        jwks_uri: issuer + '/.well-known/jwks', response_types_supported: ['code'], subject_types_supported: ['public'],
+        id_token_signing_alg_values_supported: ['RS256'], token_endpoint_auth_methods_supported: ['client_secret_post'],
+        code_challenge_methods_supported: ['S256'], scopes_supported: ['openid'],
+      });
+    }
+    if (req.method === 'GET' && req.url === '/.well-known/jwks') return json(200, { keys: [jwk] });
+    if (req.method !== 'POST' || req.url !== '/api/login/oauth/access_token') return json(404, {});
+
+    exchanges++;
+    const form = new URLSearchParams(await text(req));
+    if (!req.headers['content-type']?.startsWith('application/x-www-form-urlencoded') || req.headers.authorization ||
+      form.get('client_id') !== clientId || form.get('client_secret') !== clientSecret ||
+      form.get('grant_type') !== 'authorization_code' || form.get('redirect_uri') !== redirectUri) {
+      return json(400, { error: 'invalid_request' });
+    }
+    const code = form.get('code') ?? '';
+    const exchange = codes.get(code);
+    const verifier = form.get('code_verifier') ?? '';
+    if (!exchange || !/^[A-Za-z0-9._~-]{43,128}$/.test(verifier) ||
+      createHash('sha256').update(verifier).digest('base64url') !== exchange.challenge) {
+      return json(400, { error: 'invalid_grant' });
+    }
+    codes.delete(code);
+    const now = Math.floor(Date.now() / 1000);
+    const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url');
+    const signingInput = encode({ alg: 'RS256', kid }) + '.' + encode({
+      iss: issuer, sub: 'wechat-' + fixtureName, aud: clientId, nonce: exchange.nonce, iat: now, exp: now + 300,
+      email, email_verified: true, roles: ['ADMIN'], ...exchange.claims,
+    });
+    const signature = sign('RSA-SHA256', Buffer.from(signingInput), privateKey);
+    if (exchange.invalidSignature) signature[0] ^= 1;
+    return json(200, {
+      token_type: 'Bearer', access_token: 'fixture-access-token', expires_in: 300,
+      id_token: signingInput + '.' + signature.toString('base64url'),
+    });
+  });
+  issuerServer.listen(0, '127.0.0.1');
+  await once(issuerServer, 'listening');
+  const address = issuerServer.address();
+  if (!address || typeof address === 'string') throw new Error('Could not resolve fixture issuer port');
+  issuer = 'http://127.0.0.1:' + address.port;
+}
+
+function request(path: string, options: { body?: unknown; cookie?: string; requestOrigin?: string } = {}) {
+  const { body, cookie, requestOrigin = body === undefined ? '' : origin } = options;
+  const headers = new Headers();
+  if (requestOrigin) headers.set('Origin', requestOrigin);
+  if (cookie) headers.set('Cookie', cookie);
+  if (body !== undefined) headers.set('Content-Type', 'application/json');
+  return fetch(api + path, {
+    headers,
+    method: body === undefined ? 'GET' : 'POST',
+    body: body === undefined ? undefined : JSON.stringify(body),
+    redirect: 'manual',
+    signal: AbortSignal.timeout(5000),
+  });
+}
+
+function browserCookie(response: Response, name?: string) {
+  const cookie = response.headers.getSetCookie().find(value => !name || value.startsWith(name + '='));
+  expect(cookie).toMatch(/; HttpOnly(?:;|$)/i);
+  return cookie!.split(';')[0];
+}
+
+async function begin(mode: 'LOGIN' | 'LINK', cookie?: string, token?: TokenFixture) {
+  const body = mode === 'LINK' ? { mode, password } : { mode };
+  const response = await request('/auth/sso/start', { body, cookie });
+  expect(response.status).toBe(200);
+  const { authorizationUrl } = await response.json();
+  const authorization = new URL(authorizationUrl);
+  const params = authorization.searchParams;
+  expect(authorization.origin + authorization.pathname).toBe(issuer + '/login/oauth/authorize');
+  expect(Object.fromEntries(params)).toMatchObject({
+    response_type: 'code', client_id: clientId, redirect_uri: redirectUri,
+    provider_hint: provider, code_challenge_method: 'S256',
+  });
+  if (mode === 'LINK') expect(params.get('prompt')).toBe('login');
+  const state = params.get('state');
+  const nonce = params.get('nonce');
+  const challenge = params.get('code_challenge');
+  expect(state).toBeTruthy();
+  expect(nonce).toBeTruthy();
+  expect(challenge).toMatch(/^[A-Za-z0-9_-]{43}$/);
+  const code = randomUUID();
+  codes.set(code, { challenge: challenge!, nonce: nonce!, ...token });
+  return {
+    flowCookie: browserCookie(response),
+    path: '/auth/sso/callback?' + new URLSearchParams({ code, state: state! }),
+  };
+}
+
+function expectRedirect(response: Response, destination: string) {
+  expect(response.status).toBe(303);
+  expect(response.headers.get('location')).toBe(destination);
+}
+
+beforeAll(async () => {
+  if (!enabled) return;
+  await startIssuer();
+  storage = await mkdtemp(join(tmpdir(), '560-sso-test-'));
+  server = spawn(process.execPath, ['--import', 'tsx', 'apps/api/src/main.ts'], {
+    env: {
+      ...process.env, DATABASE_URL: database, REDIS_URL: redis,
+      APP_KEY: Buffer.alloc(32, 3).toString('base64'), APP_KEY_VERSION: '1', PUBLIC_ORIGIN: origin,
+      API_PORT: String(port), API_HOST: '127.0.0.1', STORAGE_DRIVER: 'local', STORAGE_ROOT: storage,
+      BOOTSTRAP_EMAIL: '', BOOTSTRAP_PASSWORD: '',
+      SSO_ISSUER: issuer, SSO_CLIENT_ID: clientId,
+      SSO_CLIENT_SECRET: clientSecret, SSO_WECHAT_PROVIDER: provider, SSO_ALLOW_HTTP_LOOPBACK: 'true',
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let diagnostics = '';
+  for (const stream of [server.stdout, server.stderr]) {
+    stream?.on('data', data => { diagnostics = (diagnostics + data).slice(-6000); });
+  }
+  for (let attempt = 0; attempt < 60 && server.exitCode === null; attempt++) {
+    try {
+      const health = await fetch(api + '/system/health', { signal: AbortSignal.timeout(1000) });
+      if (health.ok) return;
+    } catch { /* API is starting */ }
+    await sleep(200);
+  }
+  throw new Error('SSO test API failed to start: ' + diagnostics);
+}, 20000);
+
+afterAll(async () => {
+  if (server && server.exitCode === null) {
+    const exit = once(server, 'exit');
+    server.kill();
+    await Promise.race([exit, sleep(2000)]);
+  }
+  if (issuerServer?.listening) {
+    const closed = once(issuerServer, 'close');
+    issuerServer.close();
+    issuerServer.closeAllConnections();
+    await closed;
+  }
+  if (storage) await rm(storage, { recursive: true, force: true });
+});
+
+test.skipIf(!enabled)('public SSO status and same-origin flow initiation', async () => {
+  const status = await request('/auth/sso');
+  expect(status.status).toBe(200);
+  expect(await status.json()).toEqual({ enabled: true, linked: false });
+  const body = { mode: 'LOGIN' };
+  for (const requestOrigin of ['', 'https://other.example.test']) {
+    expect((await request('/auth/sso/start', { body, requestOrigin })).status).toBe(403);
+  }
+});
+
+test.skipIf(!enabled)('only a verified identity linked by the current password and browser session can sign in', async () => {
+  const db = createDatabase(database);
+  let userId: string | undefined;
+  try {
+    const user = await db.user.create({
+      data: {
+        email, name: 'SSO fixture', passwordHash: await passwordHash(password),
+        memberships: { create: { role: 'VIEWER', workspace: { create: { slug: fixtureName, name: 'SSO workspace' } } } },
+      },
+    });
+    userId = user.id;
+
+    const unknownEmail = fixtureName + '-unknown@deploy.test';
+    for (const claims of [undefined, { sub: 'unknown-' + fixtureName, email: unknownEmail }]) {
+      const unbound = await begin('LOGIN', undefined, { claims });
+      const denied = await request(unbound.path, { cookie: unbound.flowCookie });
+      expectRedirect(denied, '/?sso=unlinked');
+      expect(denied.headers.getSetCookie().some(value => value.startsWith(sessionCookie + '='))).toBe(false);
+    }
+    expect(await db.user.findUnique({ where: { email: unknownEmail } })).toBeNull();
+
+    const login = () => request('/auth/login', { body: { email, password } });
+    const passwordSession = await login();
+    expect(passwordSession.status).toBe(201);
+    const local = await passwordSession.json();
+    expect(local.user).toMatchObject({ id: user.id, globalAdmin: false });
+    expect(local.workspaces).toEqual([expect.objectContaining({ role: 'VIEWER' })]);
+    const cookie = browserCookie(passwordSession, sessionCookie);
+    const assertLinkStatus = async (linked: boolean) =>
+      expect(await (await request('/auth/sso', { cookie })).json()).toEqual({ enabled: true, linked });
+    await assertLinkStatus(false);
+    expect((await request('/auth/sso/start', { body: { mode: 'LINK', password } })).status).toBe(401);
+    expect((await request('/auth/sso/start', { body: { mode: 'LINK', password: 'incorrect-fixture-password' }, cookie })).status).toBe(401);
+
+    const otherSession = browserCookie(await login(), sessionCookie);
+    const wrongSession = await begin('LINK', cookie);
+    expectRedirect(await request(wrongSession.path, { cookie: otherSession + '; ' + wrongSession.flowCookie }), '/settings?sso=failed');
+    await assertLinkStatus(false);
+
+    const link = await begin('LINK', cookie);
+    expectRedirect(await request(link.path, { cookie: cookie + '; ' + link.flowCookie }), '/settings?sso=linked');
+    await assertLinkStatus(true);
+
+    const replayExchanges = exchanges;
+    const replay = await request(link.path, { cookie: cookie + '; ' + link.flowCookie });
+    expect(replay.status).toBe(303);
+    expect(replay.headers.get('location')).toMatch(/[?&]sso=failed$/);
+    expect(exchanges).toBe(replayExchanges);
+
+    const wrongBrowser = await begin('LOGIN');
+    expectRedirect(await request(wrongBrowser.path), '/?sso=failed');
+    expect(exchanges).toBe(replayExchanges);
+
+    for (const token of [{ claims: { nonce: 'mismatched-fixture-nonce' } }, { invalidSignature: true }]) {
+      const exchangesBefore = exchanges;
+      const invalid = await begin('LOGIN', undefined, token);
+      const badProof = await request(invalid.path, { cookie: invalid.flowCookie });
+      expectRedirect(badProof, '/?sso=failed');
+      expect(exchanges).toBe(exchangesBefore + 1);
+      expect(badProof.headers.getSetCookie().some(value => value.startsWith(sessionCookie + '='))).toBe(false);
+    }
+
+    const [fresh, anotherTab] = await Promise.all([begin('LOGIN'), begin('LOGIN')]);
+    expect(fresh.flowCookie.split('=')[0]).not.toBe(anotherTab.flowCookie.split('=')[0]);
+    const browser = fresh.flowCookie + '; ' + anotherTab.flowCookie;
+    const sso = await request(fresh.path, { cookie: browser });
+    expectRedirect(await request(anotherTab.path, { cookie: browser }), '/');
+    expectRedirect(sso, '/');
+    const ssoCookie = browserCookie(sso, sessionCookie);
+    expect(ssoCookie).not.toBe(cookie);
+    const ssoSession = await request('/auth/session', { cookie: ssoCookie });
+    expect(ssoSession.status).toBe(200);
+    expect(await ssoSession.json()).toEqual(local);
+    expect(await (await login()).json()).toEqual(local);
+  } finally {
+    if (userId) {
+      await db.$transaction([
+        db.auditLog.deleteMany({ where: { action: 'user.sso.link', userId } }),
+        db.userSession.deleteMany({ where: { userId } }),
+        db.workspaceMember.deleteMany({ where: { userId } }),
+        db.user.delete({ where: { id: userId } }),
+        db.workspace.delete({ where: { slug: fixtureName } }),
+      ]);
+    }
+    await db.$disconnect();
+  }
+});
