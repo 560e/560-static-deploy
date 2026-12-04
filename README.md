@@ -14,7 +14,7 @@
 [![PostgreSQL 数据库](https://img.shields.io/badge/Data-PostgreSQL-4338ca?style=flat-square&logo=postgresql&logoColor=white)](docs/DATABASE_DESIGN.md)
 [![Docker Compose 部署](https://img.shields.io/badge/Deploy-Docker%20Compose-4338ca?style=flat-square&logo=docker&logoColor=white)](docs/OPERATIONS.md#docker-compose)
 
-[功能](#功能) · [技术架构](#技术架构) · [本地运行](#本地运行) · [生产部署](docs/OPERATIONS.md)
+[支持的托管平台](#支持的托管平台) · [功能](#功能) · [技术架构](#技术架构) · [本地运行](#本地运行) · [生产部署](docs/OPERATIONS.md)
 
 </div>
 
@@ -27,14 +27,32 @@
 
 </details>
 
+## 支持的托管平台
+
+当前提供 **4 个正式发布适配器**。下表描述本项目已经接入的能力。
+
+| 托管平台 | 正式发布 | 预览发布 | 历史版本恢复 | 自定义域名 |
+| --- | --- | --- | --- | --- |
+| **Cloudflare Workers** | Wrangler Static Assets | 暂未接入 | 原生版本回滚 | 支持同一账户下的 Cloudflare 区域 |
+| **Cloudflare Pages** | Pages Direct Upload | 独立预览部署 | 原生回滚至仍保留的正式部署 | 支持绑定，外部 DNS 自动配置适用于子域名 |
+| **Vercel** | Build Output API v3 静态部署 | 支持 | 重发历史静态版本 | 支持根域名和子域名 |
+| **腾讯云 EdgeOne Pages** | Makers SDK 静态 ZIP 上传，支持中国站和国际站配置 | 先完成正式发布 | 重发历史静态版本 | 支持绑定与验证，受站点及加速区域要求约束 |
+
+实际可用能力受账户权限、项目来源、区域和套餐限制。EdgeOne 部分预设地址带临时签名，长期访问可绑定自定义域名。[账号配置与能力矩阵](docs/PROVIDER_CAPABILITIES.md) · [真实发布验收](docs/ACCEPTANCE.md)
+
+### 配套集成
+
+- **DNS** · Cloudflare DNS、阿里云云解析 DNS。为获授权的区域配置域名记录。
+- **GitHub** · 读取静态产物和 GitHub Actions 构建结果，支持同步与私有仓库存档。可读取 `gh-pages` 分支作为发布来源。
+- **腾讯云 CloudBase** · 关联外部后端，独立配置和验证预览、正式环境的 HTTPS API 地址。
+
 ## 功能
 
 | 能力 | 说明 |
 | --- | --- |
-| **多平台发布** | 支持 Cloudflare Workers、Cloudflare Pages、Vercel 和腾讯云 EdgeOne。提供托管账户检查、预览与正式发布，具体能力取决于服务商与账户权限。 |
 | **版本与验证** | 接收 HTML、ZIP 和 SPA 构建产物。保留不可变版本，支持历史版本恢复、远程状态自动核对、HTTPS 验证和实时日志。 |
-| **域名与运维** | 支持自定义域名、Cloudflare 与阿里云 DNS 接入，以及「统一域名 + 项目路径」。可查看账户用量与配额，导入或导出工作空间项目及托管账户。 |
-| **GitHub 与外部后端** | 提供 VitePress、VuePress 发布预设，接收 GitHub Actions 构建产物，支持同步及私有仓库存档。可为预览和正式环境分别关联腾讯云 CloudBase API。 |
+| **域名与运维** | 提供「统一域名 + 项目路径」、账户用量与配额，以及工作空间项目和托管账户的导入导出。 |
+| **文档站发布** | 提供 VitePress、VuePress 预设，支持 GitHub Actions 构建成功后自动同步并发布。 |
 | **团队与自动化** | 工作空间权限、凭证加密、操作审计与五六零 SSO 微信扫码登录。管理台、REST API、CLI 和 MCP 共用发布能力。 |
 
 ## 技术架构
