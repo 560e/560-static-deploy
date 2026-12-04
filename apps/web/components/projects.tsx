@@ -52,7 +52,7 @@ export function Dashboard({ workspace }: { workspace: Workspace }) {
       <div className={"dashboard-intro" + (featured && featuredProject ? " has-feature" : "")}>
         <Header title="工作台概览" description={workspace.name} actions={writable && <Go href="/deployments/new" kind="primary">开始发布<ArrowRight size={16} /></Go>} />
         {featured && featuredProject && <Link className="dashboard-feature" href={"/deployments/" + featured.id}>
-          <span className="dashboard-feature-top"><span className="dashboard-feature-status"><span className="release-signal" aria-hidden="true" />最近成功发布</span><ArrowUpRight size={16} aria-hidden="true" /></span>
+          <span className="dashboard-feature-top"><span>最近成功发布</span><ArrowUpRight size={16} aria-hidden="true" /></span>
           <strong>{featuredProject}</strong>
           <span className="dashboard-feature-meta"><ProviderLabel provider={featured.provider ?? featured.target?.provider} /><time dateTime={featured.createdAt}>{formatDate(featured.createdAt)}</time></span>
         </Link>}
@@ -65,19 +65,17 @@ export function Dashboard({ workspace }: { workspace: Workspace }) {
       </ul>
     </section>
     <Problem message={result.error ?? result.data?.failure} retry={result.reload} />
-    <div className="dashboard-activity">
-      <section className="panel dash-panel dashboard-recent"><SectionHead title="近期发布" action={<TextLink href="/deployments">查看发布记录</TextLink>} />
-        {recent?.length ? <DeploymentTable deployments={recent.slice(0, 5)} projects={projects} /> : result.loading ? <Loading /> : <Empty title={recent ? "暂无发布记录" : "发布记录暂不可用"} icon={Activity} />}
+    <section className="panel dash-panel dashboard-recent"><SectionHead title="近期发布" action={<TextLink href="/deployments">查看发布记录</TextLink>} />
+      {recent?.length ? <DeploymentTable deployments={recent.slice(0, 5)} projects={projects} /> : result.loading ? <Loading /> : <Empty title={recent ? "暂无发布记录" : "发布记录暂不可用"} icon={Activity} />}
+    </section>
+    <div className="page-columns panel-row dashboard-analysis">
+      <section className="panel dash-panel dashboard-trend"><SectionHead title="发布趋势" description="近 7 天的发布任务" action={<span className="chart-legend"><i aria-hidden="true" />发布成功<i aria-hidden="true" />其他发布</span>} />
+        {recent ? <ReleaseTrend data={recent} /> : result.loading ? <Loading /> : <Empty title="发布趋势暂不可用" icon={Activity} />}
       </section>
-      <div className="page-column dashboard-analysis">
-        <section className="panel dash-panel dashboard-projects"><SectionHead title="项目速览" action={<TextLink href="/projects">全部项目</TextLink>} />
-          {projects?.length ? <div className="compact-list">{projects.slice(0, 4).map(project => <Link key={project.id} href={"/projects/" + project.id}><span className="item-icon"><Folder size={18} /></span><span><strong>{project.name}</strong><small>{project.slug}</small></span><ChevronRight size={16} /></Link>)}</div> :
-            result.loading ? <Loading /> : <Empty title={projects ? "暂无项目" : "项目列表暂不可用"} description={projects && "创建发布后，项目会显示在这里。"} icon={Folder} />}
-        </section>
-        <section className="panel dash-panel dashboard-trend"><SectionHead title="发布趋势" description="近 7 天的发布任务" action={<span className="chart-legend"><i aria-hidden="true" />发布成功<i aria-hidden="true" />其他发布</span>} />
-          {recent ? <ReleaseTrend data={recent} /> : result.loading ? <Loading /> : <Empty title="发布趋势暂不可用" icon={Activity} />}
-        </section>
-      </div>
+      <section className="panel dash-panel dashboard-projects"><SectionHead title="项目速览" action={<TextLink href="/projects">全部项目</TextLink>} />
+        {projects?.length ? <div className="compact-list">{projects.slice(0, 4).map(project => <Link key={project.id} href={"/projects/" + project.id}><span className="item-icon"><Folder size={18} /></span><span><strong>{project.name}</strong><small>{project.slug}</small></span><ChevronRight size={16} /></Link>)}</div> :
+          result.loading ? <Loading /> : <Empty title={projects ? "暂无项目" : "项目列表暂不可用"} description={projects && "创建发布后，项目会显示在这里。"} icon={Folder} />}
+      </section>
     </div>
     <ProviderUsage key={workspace.id} workspace={workspace} />
   </div>;
