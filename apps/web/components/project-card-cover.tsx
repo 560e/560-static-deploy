@@ -1,7 +1,7 @@
 "use client";
 
-import { PanelTop } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import defaultCover from "../app/project-default-cover.webp";
 import { fetchProjectHomeImage } from "../lib/api";
 import { webUrl, type Project } from "../lib/models";
 
@@ -34,10 +34,10 @@ function HomeImage({ workspaceId, projectId }: { workspaceId: string; projectId:
     };
   }, [projectId, workspaceId]);
 
-  return <div className="project-card-cover project-preview-placeholder" ref={container}>
+  return <div className="project-card-cover" ref={container}>
     {image && !unavailable
       ? <img className="project-cover" src={image} alt="首页预览" decoding="async" onError={() => setUnavailable(true)} />
-      : <><PanelTop size={23} strokeWidth={1.5} aria-hidden="true" /><span>{unavailable ? "暂无首页预览" : "首页预览"}</span></>}
+      : <img className="project-cover" src={defaultCover.src} alt="默认项目封面" loading="lazy" decoding="async" />}
   </div>;
 }
 

@@ -1,5 +1,5 @@
 import type { Request } from 'express';
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import type { ApiContext } from './context.ts';
 import { ProjectAccountsController } from './project-accounts.controller.ts';
 
@@ -44,4 +44,33 @@ test.each([
 test('copy keeps project type and cover', async () => {
   await expect(projectFixture().copyProject(request, projectId, { name: '副本', slug: 'copy', includeVersions: false }))
     .resolves.toMatchObject({ projectType: '产品文档', coverUrl: 'https://cdn.example.com/cover.png' });
+});
+
+test('project listings provide the enabled unified URL only for verified production releases', async () => {
+  const site = { id: projectId, name: '已发布', publicPaths: [{ slug: 'published-site' }], batches: [{ id: 'verified' }] };
+  const draft = { id: 'draft', name: '待发布', publicPaths: [{ slug: 'reserved-path' }], batches: [] };
+  const findMany = vi.fn().mockResolvedValue([site, draft]);
+  const findUnique = vi.fn().mockResolvedValueOnce({ value: 'demo.example.test' }).mockResolvedValueOnce(null);
+  const controller = new ProjectAccountsController({
+    publicOrigin: 'http://127.0.0.1:3000',
+    identity: async () => ({ user: { id: 'user' }, workspaceId: 'workspace' }),
+    db: { project: { findMany }, systemSetting: { findUnique } },
+  } as unknown as ApiContext);
+
+  await expect(controller.projects(request, {})).resolves.toEqual({ items: [
+    { id: projectId, name: '已发布', unifiedPublicUrl: 'https://demo.example.test/published-site/' },
+    { id: 'draft', name: '待发布' },
+  ], nextCursor: null });
+  const fallback = await controller.projects(request, {});
+  expect(fallback.items[0]).toMatchObject({ unifiedPublicUrl: 'http://127.0.0.1:3000/p/published-site/' });
+  expect(findMany).toHaveBeenCalledWith(expect.objectContaining({
+    where: expect.objectContaining({ workspaceId: 'workspace', deletedAt: null }),
+    include: expect.objectContaining({
+      publicPaths: expect.objectContaining({ where: { state: 'ACTIVE' } }),
+      batches: expect.objectContaining({ where: expect.objectContaining({
+        workspaceId: 'workspace', mode: 'PRODUCTION',
+        deployments: { some: { mode: 'PRODUCTION', status: 'SUCCESS', verifiedAt: { not: null } } },
+      }) }),
+    }),
+  }));
 });

@@ -100,6 +100,31 @@ function ProjectReleaseIndicator({ project }: { project: Project }) {
   return <span className={"status " + tone}><Icon size={14} aria-hidden="true" />{label}</span>;
 }
 
+function ProjectPublishedLinks({ project }: { project: Project }) {
+  const addresses = new Set<string>();
+  const add = (value?: string | null) => {
+    const safe = webUrl(value);
+    if (!safe) return;
+    const url = new URL(safe);
+    if (!url.username && !url.password) addresses.add(safe);
+  };
+  add(project.unifiedPublicUrl);
+  for (const target of project.targets ?? []) {
+    if (target.currentVersionId && (!target.remoteState || target.remoteState === "ACTIVE")) add(target.url);
+  }
+  if (!addresses.size) return null;
+
+  return <ul className="project-published-links" aria-label="发布地址" role="list">
+    {[...addresses].map(address => <li key={address}>
+      <a href={address} className="text-link" target="_blank" rel="noopener noreferrer" title={address} aria-label={address + "（在新标签页打开）"}>
+        <Globe2 size={14} aria-hidden="true" />
+        <span>{address.replace(/^https?:\/\//, "")}</span>
+        <ArrowUpRight size={14} aria-hidden="true" />
+      </a>
+    </li>)}
+  </ul>;
+}
+
 export function Projects({ workspace }: { workspace: Workspace }) {
   const load = useCallback((signal: AbortSignal) => items<Project>("/projects", workspace.id, signal), [workspace.id]);
   const { data, error, loading, reload } = useResource(["projects", workspace.id], load);
@@ -133,8 +158,8 @@ export function Projects({ workspace }: { workspace: Workspace }) {
       </div>
     </div>
     <Problem message={error} retry={reload} />
-    {projects?.length ? <ul className={view === "cards" ? "project-grid" : "panel project-list"} aria-label={view === "cards" ? "项目卡片" : "项目列表"} role="list">{projects.map(project => <li key={project.id}>
-      <Link className={view === "cards" ? "panel project-catalog-card" : "project-catalog-row"} href={"/projects/" + project.id}>
+    {projects?.length ? <ul className={view === "cards" ? "project-grid" : "panel project-list"} aria-label={view === "cards" ? "项目卡片" : "项目列表"} role="list">{projects.map(project => <li key={project.id} className={view === "cards" ? "panel project-catalog-card" : undefined}>
+      <Link className={view === "cards" ? "project-card-detail" : "project-catalog-row"} href={"/projects/" + project.id}>
         {view === "cards" ? <ProjectCardCover project={project} workspaceId={workspace.id} /> : <span className="item-icon"><Folder size={19} /></span>}
         <div className="project-catalog-identity"><h2>{project.name}</h2><code>{project.slug}</code>{project.description && <p>{project.description}</p>}</div>
         <div className="project-catalog-meta">
@@ -143,6 +168,7 @@ export function Projects({ workspace }: { workspace: Workspace }) {
         </div>
         <div className="project-catalog-state"><ProjectReleaseIndicator project={project} />{project.archivedAt && <Status value="ARCHIVED" />}<ChevronRight size={17} aria-hidden="true" /></div>
       </Link>
+      {view === "cards" && <ProjectPublishedLinks project={project} />}
     </li>)}</ul> : loading ? <Loading /> : data && <section className="panel"><Empty title={query || filter !== "active" ? "没有匹配的项目" : "暂无项目"} description={query ? "调整搜索词或项目状态后重试。" : undefined} action={!query && filter === "active" && canWrite(workspace) && <Go href="/projects/new" kind="primary"><Plus size={17} />新建项目</Go>} icon={Folder} /></section>}
   </div>;
 }

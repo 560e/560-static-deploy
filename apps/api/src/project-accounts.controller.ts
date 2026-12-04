@@ -10,7 +10,7 @@ import { ApiError, missing, name, page, pageQuery, paginated, parse, routing, sl
 import { accountsUsage, latestQuotaSnapshots, usageAccountSelect, usageMaxAgeMs } from './provider-usage.ts';
 import { adminUsageMetric, providerRecommendationInput, quotaReadings, quotaRequest, recommendAccounts } from './provider-quota.ts';
 import { projectHomeImage } from './project-home-image.ts';
-import { latestPublicRelease } from './public-sites.ts';
+import { latestPublicRelease, publicAddressBase, publishedPathState, publishingDomain, verifiedPublicBatch } from './public-sites.ts';
 
 const projectType = z.string().trim().min(1).max(60);
 const projectCover = z.string().trim().max(2048).transform((value, ctx) => {
@@ -106,9 +106,16 @@ export class ProjectAccountsController {
           deployments: { orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 1, select: { status: true, finishedAt: true } },
         } },
         favorites: { where: { userId: actor.user.id } },
+        publicPaths: { where: { state: publishedPathState.active }, take: 1, select: { slug: true } },
+        batches: { where: { workspaceId: actor.workspaceId, ...verifiedPublicBatch }, take: 1, select: { id: true } },
       },
     });
-    return paginated(items, page(query).limit);
+    const visible = paginated(items, page(query).limit);
+    const base = visible.items.some(item => item.publicPaths.length && item.batches.length)
+      ? publicAddressBase(this.ctx, await publishingDomain(this.ctx.db)) : null;
+    return { ...visible, items: visible.items.map(({ publicPaths, batches, ...project }) => ({
+      ...project, ...(base && publicPaths[0] && batches.length ? { unifiedPublicUrl: base + publicPaths[0].slug + '/' } : {}),
+    })) };
   }
 
   @Post('projects')

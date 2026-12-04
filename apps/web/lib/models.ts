@@ -7,7 +7,7 @@ export type Routing = "STATIC" | "SPA";
 export const defaultProjectType = "静态站点";
 export type Project = {
   id: string; name: string; slug: string; description?: string | null; routing: Routing; archivedAt?: string | null;
-  projectType?: string; coverUrl?: string | null;
+  projectType?: string; coverUrl?: string | null; unifiedPublicUrl?: string;
   createdAt?: string; updatedAt?: string; favorite?: boolean; favorites?: { id?: string }[]; tags?: string[]; categoryId?: string | null;
   targets?: ProjectReleaseTarget[];
 };

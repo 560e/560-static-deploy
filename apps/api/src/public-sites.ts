@@ -51,13 +51,16 @@ export async function reservePublicPath(tx: Prisma.TransactionClient, projectId:
   throw new ApiError(503, 'PUBLIC_PATH_UNAVAILABLE', '暂时无法分配发布路径，请重试');
 }
 
+export const verifiedPublicBatch = {
+  mode: 'PRODUCTION',
+  version: { deletedAt: null, project: { deletedAt: null } },
+  deployments: { some: { mode: 'PRODUCTION', status: 'SUCCESS', verifiedAt: { not: null } } },
+} as const satisfies Prisma.DeploymentBatchWhereInput;
+
 export async function latestPublicRelease(db: Pick<PrismaClient, 'deploymentBatch'>, projectId: string, workspaceId: string) {
   // Batch submission order determines which verified version is current, including rollbacks.
   return db.deploymentBatch.findFirst({
-    where: {
-      projectId, workspaceId, mode: 'PRODUCTION', version: { deletedAt: null, project: { deletedAt: null } },
-      deployments: { some: { mode: 'PRODUCTION', status: 'SUCCESS', verifiedAt: { not: null } } },
-    },
+    where: { projectId, workspaceId, ...verifiedPublicBatch },
     orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
     select: { version: { select: { number: true, routing: true, artifact: { select: { contentKey: true, manifest: true } } } } },
   });

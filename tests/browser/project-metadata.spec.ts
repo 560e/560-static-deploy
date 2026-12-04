@@ -43,11 +43,13 @@ test('project browsing toggles between views and settings can update or clear th
   expect(project).toMatchObject({ projectType: '内部手册', coverUrl: null });
 });
 
-test('project cards prefer a manual cover, then show scoped homepage artwork or a placeholder', async ({ page }) => {
+test('project cards prefer a manual cover, then scoped homepage artwork or the default image', async ({ page }) => {
   await login(page);
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+nmSgAAAAASUVORK5CYII=', 'base64');
   const requests: string[] = [];
+  const brokenCover = 'https://cdn.example.com/removed.png';
   await page.route(coverUrl, route => route.fulfill({ contentType: 'image/png', body: png }));
+  await page.route(brokenCover, route => route.fulfill({ status: 404 }));
   await page.route('**/api/v1/projects/*/home-image', route => {
     const id = new URL(route.request().url()).pathname.split('/').at(-2)!;
     requests.push(id);
@@ -58,16 +60,59 @@ test('project cards prefer a manual cover, then show scoped homepage artwork or 
     { id: 'manual', name: '手动封面项目', slug: 'manual', routing: 'STATIC', coverUrl },
     { id: 'auto', name: '首页预览项目', slug: 'auto', routing: 'STATIC' },
     { id: 'none', name: '无封面项目', slug: 'none', routing: 'STATIC' },
+    { id: 'broken', name: '失效封面项目', slug: 'broken', routing: 'STATIC', coverUrl: brokenCover },
   ] } }));
   await page.goto('/projects');
   const cards = page.getByRole('list', { name: '项目卡片' });
-  await expect(cards.getByRole('img', { name: '项目封面' })).toHaveAttribute('src', coverUrl);
+  await expect(cards.getByRole('listitem').filter({ hasText: '手动封面项目' }).getByRole('img', { name: '项目封面', exact: true })).toHaveAttribute('src', coverUrl);
   const preview = cards.getByRole('img', { name: '首页预览' });
   await expect(preview).toHaveAttribute('src', /^blob:/);
   await expect.poll(() => preview.evaluate(node => (node as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
-  await expect(cards.getByText('暂无首页预览')).toBeVisible();
+  const fallback = cards.getByRole('listitem').filter({ hasText: '无封面项目' }).getByRole('img', { name: '默认项目封面' });
+  await expect.poll(() => fallback.evaluate(node => (node as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+  const unavailable = cards.getByRole('listitem').filter({ hasText: '失效封面项目' });
+  await unavailable.scrollIntoViewIfNeeded();
+  await expect(unavailable.getByRole('img', { name: '默认项目封面', exact: true })).toBeVisible();
+  await expect.poll(() => requests.includes('broken')).toBe(true);
+  await expect(cards.getByText('暂无首页预览')).toHaveCount(0);
   expect(requests).toContain('auto');
   expect(requests).not.toContain('manual');
+});
+
+test('project cards open deduplicated live addresses in a new tab and keep project details separate', async ({ page, context }) => {
+  await login(page);
+  const unified = 'https://demo.example.test/lighthouse/';
+  const vercel = 'https://lighthouse.vercel.app/';
+  await context.route(unified, route => route.fulfill({ body: 'Published homepage' }));
+  await page.route('**/api/v1/projects/*/home-image', route => route.fulfill({ status: 204 }));
+  await page.route('**/api/v1/projects', route => route.fulfill({ json: { items: [
+    {
+      id: projectId, name: '小灯塔', slug: 'lighthouse', routing: 'STATIC', unifiedPublicUrl: unified,
+      targets: [
+        { currentVersionId: 'live', url: vercel, remoteState: 'ACTIVE' },
+        { currentVersionId: 'live', url: unified, remoteState: 'ACTIVE' },
+        { currentVersionId: 'live', url: 'https://deleted.example.test/', remoteState: 'DELETED' },
+        { currentVersionId: 'live', url: 'https://unknown.example.test/', remoteState: 'UNKNOWN' },
+        { currentVersionId: 'live', url: 'javascript:alert(1)', remoteState: 'ACTIVE' },
+        { url: 'https://preview.example.test/', remoteState: 'ACTIVE' },
+      ],
+    },
+    { id: 'draft', name: '未发布项目', slug: 'draft', routing: 'STATIC' },
+  ] } }));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/projects');
+  const card = page.getByRole('listitem').filter({ hasText: '小灯塔' });
+  const links = card.getByRole('list', { name: '发布地址' }).getByRole('link');
+  await expect(links).toHaveCount(2);
+  await expect(links.nth(0)).toHaveAttribute('href', unified);
+  await expect(links.nth(1)).toHaveAttribute('href', vercel);
+  await expect(card.getByRole('link', { name: /小灯塔/ })).toHaveAttribute('href', '/projects/' + projectId);
+  await expect(page.getByRole('listitem').filter({ hasText: '未发布项目' }).getByRole('list', { name: '发布地址' })).toHaveCount(0);
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  const [published] = await Promise.all([page.waitForEvent('popup'), links.nth(0).click()]);
+  await expect(published).toHaveURL(unified);
+  await expect(page).toHaveURL(/\/projects$/);
+  await published.close();
 });
 
 test('project overview compares active target versions with the latest saved artifact', async ({ page }) => {
