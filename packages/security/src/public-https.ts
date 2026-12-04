@@ -50,7 +50,7 @@ export async function publicHttps(url: URL, options: {
   signal.throwIfAborted();
   if (!addresses.length || addresses.some(row => !publicAddress(row.address, row.family))) throw new Error('Unsafe DNS result');
   const { address, family } = addresses[0];
-  return new Promise<{ status: number; body: Buffer }>((resolve, reject) => {
+  return new Promise<{ status: number; body: Buffer; location?: string; setCookies?: string[] }>((resolve, reject) => {
     const req = request({
       hostname: address, family, port: 443, servername: url.hostname, path: url.pathname + url.search,
       agent: false, method: options.method ?? 'GET',
@@ -66,7 +66,12 @@ export async function publicHttps(url: URL, options: {
         content.push(chunk);
       });
       response.once('error', reject);
-      response.once('end', () => resolve({ status: response.statusCode ?? 0, body: Buffer.concat(content, size) }));
+      response.once('end', () => resolve({
+        status: response.statusCode ?? 0,
+        body: Buffer.concat(content, size),
+        ...(response.headers.location && { location: response.headers.location }),
+        ...(response.headers['set-cookie'] && { setCookies: response.headers['set-cookie'] }),
+      }));
     });
     req.once('error', reject);
     req.end(options.body);

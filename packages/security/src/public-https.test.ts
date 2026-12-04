@@ -32,11 +32,13 @@ test('a stalled lookup counts toward the deadline and a late answer does not ope
 test('connects to the vetted address using the original TLS hostname and returns a redirect without following it', async () => {
   lookupAll.mockResolvedValue([{ address: '93.184.215.14', family: 4 }]);
   sendRequest.mockImplementationOnce((_options, reply) => {
-    reply(Object.assign(Readable.from([]), { statusCode: 302, headers: { location: 'https://other.example.com/' } }) as IncomingMessage);
+    reply(Object.assign(Readable.from([]), { statusCode: 302, headers: {
+      location: 'https://other.example.com/', 'set-cookie': ['sample=value; Secure'],
+    } }) as IncomingMessage);
     return new Writable({ write(_data, _encoding, done) { done(); } }) as unknown as ClientRequest;
   });
   await expect(publicHttps(new URL('https://host.example.com/saved'), { method: 'HEAD', maxBytes: 0 }))
-    .resolves.toEqual({ status: 302, body: Buffer.alloc(0) });
+    .resolves.toEqual({ status: 302, body: Buffer.alloc(0), location: 'https://other.example.com/', setCookies: ['sample=value; Secure'] });
   expect(request).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
     hostname: '93.184.215.14', port: 443, servername: 'host.example.com', path: '/saved', method: 'HEAD',
   }), expect.any(Function));

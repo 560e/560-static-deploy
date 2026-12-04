@@ -1,12 +1,13 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createDatabase, Prisma } from '@560/database';
 import { loadCipher, credentialContext, publicHttps, publicUrl } from '@560/security';
 import { createStorage } from '@560/storage';
-import { copyBounded, limits, normalizeAssetPath, type ManifestV1 } from '@560/validation';
+import { copyBounded, normalizeAssetPath, type ManifestV1 } from '@560/validation';
 import { getProvider, providerCredentials, ProviderError, needsExternalReconciliation, type RollbackInput, type JobData, type RemoteRelease } from '@560/deployments';
+import { verifyDeploymentEntry } from './entry-verification.ts';
 
 const leaseMs = 90000;
 const maxAttempts = 12;
@@ -138,11 +139,11 @@ export class DeploymentRunner {
       }
       await this.log(id, leaseToken, 'VERIFYING', '远程发布已确认，验证站点 HTTPS 与入口内容');
       const origin = this.accessUrl(release.verificationUrl ?? release.url ?? release.previewUrl, deployment.provider, allowedHosts);
-      let verified = origin && await this.verifyEntry(origin, entry.sha256, entry.size) ? origin : undefined;
+      let verified = origin && await verifyDeploymentEntry(deployment.provider, origin, entry, this.probe) ? origin : undefined;
       if (!verified && (release.actualMode ?? deployment.mode) === 'PRODUCTION') {
         for (const host of allowedHosts) {
           const custom = this.accessUrl(`https://${host}`, deployment.provider, allowedHosts);
-          if (custom && custom.href !== origin?.href && await this.verifyEntry(custom, entry.sha256, entry.size)) {
+          if (custom && custom.href !== origin?.href && await verifyDeploymentEntry(deployment.provider, custom, entry, this.probe)) {
             verified = custom;
             break;
           }
@@ -191,15 +192,6 @@ export class DeploymentRunner {
   private durableUrl(value: string | undefined, provider: string, custom: Set<string>) {
     const result = this.accessUrl(value, provider, custom);
     return result && !result.search ? result.href : null;
-  }
-
-  private async verifyEntry(url: URL, hash: string, size: number) {
-    try {
-      const response = await this.probe(url, { maxBytes: Math.min(size + 4096, limits.single) });
-      return response.status === 200 && createHash('sha256').update(response.body).digest('hex') === hash;
-    } catch {
-      return false;
-    }
   }
 
   private async checkpoint(id: string, leaseToken: string, release: Partial<RemoteRelease>) {
