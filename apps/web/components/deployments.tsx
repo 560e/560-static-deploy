@@ -36,7 +36,7 @@ function UnifiedReleaseAddress({ link }: { link?: UnifiedPublicLink | null }) {
 
 export function DeploymentTable({ deployments, projects, byTarget = false, targets }: { deployments: Deployment[]; projects?: Project[]; byTarget?: boolean; targets?: Target[] }) {
   return <div className="table-scroll"><table className="data-table">
-    <thead><tr><th>{byTarget ? "托管目标 / 版本" : "项目 / 版本"}</th><th>托管平台</th><th>状态</th><th>提交时间</th><th><span className="sr-only">详情</span></th></tr></thead>
+    <thead><tr><th scope="col">{byTarget ? "托管目标 / 版本" : "项目 / 版本"}</th><th scope="col">托管平台</th><th scope="col">状态</th><th scope="col">提交时间</th><th scope="col"><span className="sr-only">详情</span></th></tr></thead>
     <tbody>{deployments.map(deploy => {
       const target = deploy.target ?? targets?.find(item => item.id === deploy.targetId);
       const targetId = deploy.targetId ?? target?.id;

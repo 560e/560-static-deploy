@@ -1,6 +1,8 @@
 import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
 import { Providers } from "../components/providers";
+import "@fontsource-variable/inter";
+import "@fontsource-variable/source-sans-3";
 import "./styles.css";
 import "./section-layout.css";
 import "./project-layout.css";

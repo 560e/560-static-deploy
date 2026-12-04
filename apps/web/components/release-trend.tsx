@@ -35,7 +35,7 @@ export default function ReleaseTrend({ data }: { data: Deployment[] }) {
         <XAxis dataKey="label" axisLine={false} tickLine={false} tickMargin={6} tick={{ fill: "var(--muted)", fontSize: 11 }} height={22} />
         <YAxis width={24} axisLine={false} tickLine={false} tick={{ fill: "var(--muted)", fontSize: 11 }} allowDecimals={false} domain={[0, value => Math.max(1, value)]} />
         <Tooltip cursor={{ fill: "var(--subtle)" }} contentStyle={{ background: "var(--surface)", border: "1px solid var(--line)", color: "var(--text)", borderRadius: 8 }} />
-        <Bar dataKey="successful" name="发布成功" stackId="activity" fill="var(--primary)" isAnimationActive={false} />
+        <Bar dataKey="successful" name="发布成功" stackId="activity" fill="var(--chart-success)" isAnimationActive={false} />
         <Bar dataKey="remaining" name="其他发布" stackId="activity" fill="var(--chart-other)" radius={[4, 4, 0, 0]} isAnimationActive={false} />
       </BarChart>
     </ResponsiveContainer>
