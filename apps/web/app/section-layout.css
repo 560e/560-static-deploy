@@ -27,7 +27,7 @@
   margin: 0;
   padding: 9px 11px 11px;
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--control-radius);
   background: var(--raised);
 }
 
@@ -48,8 +48,8 @@
 
 .platform-counter-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr));
-  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 138px), 1fr));
+  gap: 8px;
 }
 
 .platform-counter {

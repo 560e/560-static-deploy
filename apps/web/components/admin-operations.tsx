@@ -102,12 +102,12 @@ export function AdminOperations({ workspace }: { workspace: Workspace }) {
   const visibleQuotas = quotas.data?.filter(entry => entry.source !== "UNKNOWN" || entry.metric === metric);
   return <>
     <Problem message={failure} />
-    <section className="panel form-panel" aria-label="服务状态">
+    <section className="panel form-panel" id="settings-service-status" aria-label="服务状态">
       <SectionHead title="服务状态" action={<Activity size={20} />} />
       <dl className="info-grid service-status-list">{Object.entries({ "PostgreSQL": result.data.health.database, "Redis": result.data.health.redis, "发布 Worker": result.data.health.worker })
         .map(([label, online]) => <div key={label}><dt>{label}</dt><dd><Status value={online ? "CONNECTED" : "ERROR"} /></dd></div>)}</dl>
     </section>
-    <section className="panel form-panel" aria-label="托管账户配额">
+    <section className="panel form-panel" id="settings-quota" aria-label="托管账户配额">
       <SectionHead title="托管账户配额" action={<Gauge size={20} />} />
       <form className="stack" onSubmit={updateQuota}>
         <fieldset className="quota-targets" disabled={busy}>
@@ -164,7 +164,7 @@ export function AdminOperations({ workspace }: { workspace: Workspace }) {
           : !quotas.error && <p className="muted">当前没有配额观测记录。</p>}
       </div>}
     </section>
-    <section className="panel form-panel" aria-label="项目举报">
+    <section className="panel form-panel" id="settings-reports" aria-label="项目举报">
       <SectionHead title="项目举报" action={<ShieldCheck size={20} />} />
       {result.data.reports.length ? <div className="detail-list settings-reports">{result.data.reports.map(report => <div key={report.id}>
         <div className="settings-report-info">
@@ -177,7 +177,7 @@ export function AdminOperations({ workspace }: { workspace: Workspace }) {
         </form>}
       </div>)}</div> : <p className="settings-empty">暂无举报</p>}
     </section>
-    <section className="panel form-panel" aria-label="近期操作日志">
+    <section className="panel form-panel" id="settings-audit" aria-label="近期操作日志">
       <SectionHead title="近期操作日志" action={<ClipboardList size={20} />} />
       {result.data.audit.length ? <table className="admin-audit">
         <thead><tr><th scope="col">操作</th><th scope="col">时间</th><th scope="col">请求 ID</th></tr></thead>

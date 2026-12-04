@@ -4,7 +4,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { Activity, ArrowRight, ArrowUpRight, BookOpen, Boxes, ChevronDown, ChevronRight, CircleUserRound, Ellipsis, KeyRound, LayoutGrid, LogOut, Moon, QrCode, Server, Settings2, Sun, UsersRound, X } from "lucide-react";
+import { Activity, ArrowRight, ArrowUpRight, BookOpen, Boxes, ChevronDown, ChevronRight, CircleUserRound, Ellipsis, Globe2, KeyRound, Layers3, LayoutGrid, LogOut, Moon, PackageOpen, QrCode, Server, Settings2, Sun, UsersRound, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
@@ -94,7 +94,16 @@ function Login({ settings, onSuccess }: { settings: SiteSettings; onSuccess(sess
       </div>
       <SiteCopyright className="login-footer" text={settings.copyrightText} />
     </div>
-    <div className="login-art" aria-hidden="true"><div className="deployment-artwork" /></div>
+    <aside className="login-art" aria-label="发布流程">
+      <div className="login-pipeline" data-enter>
+        <h2>发布流程</h2>
+        <ol>
+          <li><PackageOpen aria-hidden="true" /><span><strong>导入站点</strong><small>上传静态文件或连接 GitHub</small></span></li>
+          <li><Layers3 aria-hidden="true" /><span><strong>管理版本</strong><small>保留每次发布的站点产物</small></span></li>
+          <li><Globe2 aria-hidden="true" /><span><strong>发布与验证</strong><small>选择托管平台，验证公网 HTTPS</small></span></li>
+        </ol>
+      </div>
+    </aside>
   </main>;
 }
 
@@ -254,13 +263,13 @@ export function Workbench({ initialSiteSettings }: { initialSiteSettings: SiteSe
       </div></div>
     </aside>
     <div className="body-area" inert={menuOpen}>
-      <header className="topbar"><div className="breadcrumbs"><span className="crumb-root"><LayoutGrid size={16} />工作台</span><ChevronRight className="divider-crumb" size={13} aria-hidden="true" /><span>{title}</span></div><div className="top-actions">
+      <header className="topbar"><div className="breadcrumbs"><Link href="/" className="crumb-root"><LayoutGrid size={15} aria-hidden="true" />工作台</Link><ChevronRight className="divider-crumb" size={13} aria-hidden="true" /><span>{title}</span></div><div className="top-actions">
         <button className="icon-button" title="切换显示主题" aria-label="切换显示主题" onClick={() => pickTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark")}>
           <Sun size={18} className="theme-sun" /><Moon size={18} className="theme-moon" />
         </button>
         <Link href="/settings" className="icon-button" aria-label="工作空间设置" title="工作空间设置"><CircleUserRound size={20} /></Link>
       </div></header>
-      <main className="content" id="main-content" tabIndex={-1} key={workspace.id}>{logoutError && <Problem message={logoutError} />}{screen}</main>
+      <main className="content" id="main-content" data-view={parts[0] ?? "overview"} tabIndex={-1} key={workspace.id}>{logoutError && <Problem message={logoutError} />}{screen}</main>
       <SiteCopyright className="console-footer" text={settings.copyrightText} />
       <nav className="mobile-dock" aria-label="移动导航">
         {mobileNavigation.map(item => <Link key={item.href} href={item.href} aria-current={currentPage(pathname, item.href) ? "page" : undefined}>

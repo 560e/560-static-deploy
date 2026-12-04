@@ -8,7 +8,8 @@ import "./release-layout.css";
 import "./admin-layout.css";
 
 export const metadata: Metadata = {
-  description: "管理静态站点、产物版本和托管目标。"
+  description: "管理静态站点、产物版本和托管目标。",
+  other: { "page-type": "software", "site-kind": "software" }
 };
 
 export const viewport: Viewport = {
@@ -16,5 +17,5 @@ export const viewport: Viewport = {
 };
 
 export default function Layout({ children }: { children: ReactNode }) {
-  return <html lang="zh-CN" suppressHydrationWarning><body><Providers>{children}</Providers></body></html>;
+  return <html lang="zh-CN" data-type="software" suppressHydrationWarning><body><Providers>{children}</Providers></body></html>;
 }

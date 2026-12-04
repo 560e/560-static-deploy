@@ -46,15 +46,20 @@ export function Dashboard({ workspace }: { workspace: Workspace }) {
     { name: "发布次数", value: stats?.deployments ?? recent?.length, icon: Rocket, color: "amber", link: "/deployments" }
   ];
   return <div className="page-column project-dashboard">
-    <Header title="工作台概览" description="查看工作空间中的静态项目与发布活动。" actions={writable && <Go href="/deployments/new" kind="primary">开始发布<ArrowRight size={16} /></Go>} />
+    <section className="dashboard-command" aria-label="工作空间概况">
+      <Header title="工作台概览" description={workspace.name} actions={writable && <Go href="/deployments/new" kind="primary">开始发布<ArrowRight size={16} /></Go>} />
+      <ul className="dashboard-summary" aria-label="工作空间统计" role="list">
+          {statCards.map(({ name, value, icon: Icon, color, link }) => <li key={name}><Link href={link} className="dashboard-stat">
+            <span className={"stat-icon " + color}><Icon size={18} strokeWidth={1.8} /></span>
+            <span><span className="stat-name">{name}</span><strong>{value?.toLocaleString("zh-CN") ?? "—"}</strong></span>
+            <ChevronRight size={15} aria-hidden="true" />
+          </Link></li>)}
+      </ul>
+    </section>
     <Problem message={result.error ?? result.data?.failure} retry={result.reload} />
-    <ul className="panel dashboard-summary" aria-label="工作空间统计" role="list">
-      {statCards.map(({ name, value, icon: Icon, color, link }) => <li key={name}><Link href={link} className="dashboard-stat">
-        <span className={"stat-icon " + color}><Icon size={18} strokeWidth={1.8} /></span>
-        <span><span className="stat-name">{name}</span><strong>{value?.toLocaleString("zh-CN") ?? "—"}</strong></span>
-        <ChevronRight size={15} aria-hidden="true" />
-      </Link></li>)}
-    </ul>
+    <section className="panel dash-panel dashboard-recent"><SectionHead title="近期发布" action={<TextLink href="/deployments">查看发布记录</TextLink>} />
+      {recent?.length ? <DeploymentTable deployments={recent.slice(0, 5)} projects={projects} /> : result.loading ? <Loading /> : <Empty title={recent ? "暂无发布记录" : "发布记录暂不可用"} icon={Activity} />}
+    </section>
     <div className="page-columns panel-row">
       <section className="panel dash-panel dashboard-trend"><SectionHead title="发布趋势" description="近 7 天的发布任务" action={<span className="chart-legend"><i />已验证<i />其他发布</span>} />
         {recent ? <ReleaseTrend data={recent} /> : result.loading ? <Loading /> : <Empty title="发布趋势暂不可用" icon={Activity} />}
@@ -64,9 +69,6 @@ export function Dashboard({ workspace }: { workspace: Workspace }) {
           result.loading ? <Loading /> : <Empty title={projects ? "暂无项目" : "项目列表暂不可用"} description={projects && "创建发布后，项目会显示在这里。"} icon={Folder} />}
       </section>
     </div>
-    <section className="panel dash-panel dashboard-recent"><SectionHead title="近期发布" action={<TextLink href="/deployments">查看发布记录</TextLink>} />
-      {recent?.length ? <DeploymentTable deployments={recent.slice(0, 5)} projects={projects} /> : result.loading ? <Loading /> : <Empty title={recent ? "暂无发布记录" : "发布记录暂不可用"} icon={Activity} />}
-    </section>
     <ProviderUsage key={workspace.id} workspace={workspace} />
   </div>;
 }

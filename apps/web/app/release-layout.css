@@ -114,3 +114,9 @@
   .release-recommendation-row { grid-template-columns: 33px minmax(0, 1fr); }
   .release-recommendation-row > .button { grid-column: 2; justify-self: start; }
 }
+
+.release-records-controls { padding-block: 0 8px; border-bottom: 1px solid var(--line); }
+.release-wizard .wizard-steps { padding: 8px 12px; }
+.wizard-form .section-head { border-bottom-color: var(--line); }
+.release-wizard-summary { border-top: 3px solid var(--primary); }
+.release-detail .log-panel .logs { background: #162822; }

@@ -204,3 +204,25 @@
   .admin-audit :is(th, td) { padding-inline: 5px; font-size: 12px; }
   .admin-audit th:nth-child(2) { width: 34%; }
 }
+
+.settings-index {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px 6px;
+  padding: 5px;
+}
+.settings-index a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 34px;
+  padding: 4px 9px;
+  color: var(--primary-text);
+  font-weight: 650;
+  border-radius: var(--control-radius);
+}
+.settings-index a:hover, .settings-index a:focus-visible { background: var(--primary-tint); }
+.settings-group, .content section[id^="settings-"] { scroll-margin-top: calc(66px + var(--safe-top)); }
+@media (max-width: 620px) {
+  .settings-index a { min-height: 44px; }
+}

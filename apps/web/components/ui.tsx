@@ -22,7 +22,7 @@ export function Brand({ large = false, settings }: { large?: boolean; settings: 
 }
 
 export function Header({ title, description, actions, eyebrow }: { title: string; description?: string; actions?: ReactNode; eyebrow?: ReactNode }) {
-  return <header className="page-header"><div>{eyebrow}<h1>{title}</h1>{description && <p>{description}</p>}</div>{actions && <div className="header-actions">{actions}</div>}</header>;
+  return <header className="page-header" data-enter><div>{eyebrow}<h1>{title}</h1>{description && <p>{description}</p>}</div>{actions && <div className="header-actions">{actions}</div>}</header>;
 }
 
 export function SectionHead({ title, description, action }: { title: string; description?: string; action?: ReactNode }) {
