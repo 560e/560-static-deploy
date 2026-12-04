@@ -279,7 +279,7 @@ select.select-control { width: auto; max-width: 100%; min-height: var(--field-he
 .project-view-options .button.secondary[aria-pressed="false"] { background: transparent; border-color: transparent; color: var(--muted); }
 .project-view-options .button.secondary[aria-pressed="true"] { background: var(--surface); color: var(--primary-text); border-color: var(--line); box-shadow: var(--shadow); }
 .project-grid, .project-list { display: grid; gap: 16px; margin: 0; padding: 0; list-style: none; }
-.project-grid { grid-template-columns: repeat(3,minmax(0,1fr)); }
+.project-grid { grid-template-columns: repeat(4,minmax(0,1fr)); }
 .project-grid li, .project-list li { min-width: 0; }
 .project-card { display: grid; align-content: start; height: 100%; gap: 13px; padding: 18px; transition: border-color .16s var(--ease-ui); }
 .project-cover { display: block; width: 100%; aspect-ratio: 16 / 7; border-radius: 12px; object-fit: cover; background: var(--raised); }
@@ -433,6 +433,9 @@ select.select-control { width: auto; max-width: 100%; min-height: var(--field-he
 .loading-screen { min-height: 100svh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; padding: calc(16px + var(--safe-top)) calc(16px + var(--safe-right)) calc(16px + var(--safe-bottom)) calc(16px + var(--safe-left)); }
 .loading-screen > .form-panel { width: min(100%, 640px); }
 
+@media (max-width: 1280px) {
+  .project-grid { grid-template-columns: repeat(3,minmax(0,1fr)); }
+}
 @media (max-width: 1150px) {
   :root { --sidebar: 211px; --page-gutter: 24px; }
   .project-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
