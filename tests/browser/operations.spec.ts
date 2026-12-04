@@ -14,7 +14,7 @@ test('platform administrators can create and switch to a workspace without reloa
   await page.route('**/api/v1/platform/users?*', route => route.fulfill({ json: { items: [], nextCursor: null } }));
   await page.route('**/api/v1/platform/tasks', route => route.fulfill({ json: { counts: [], recent: [] } }));
   await page.route('**/api/v1/system/stats', route => route.fulfill({ json: {} }));
-  await page.route('**/api/v1/{projects,deployments,provider-accounts}', route => route.fulfill({ json: { items: [] } }));
+  await page.route('**/api/v1/deployments?limit=4', route => route.fulfill({ json: { items: [] } }));
   const created = { id: 'product-workspace', name: '产品设计', slug: 'product-design' };
   let attempts = 0;
   await page.route('**/api/v1/auth/session', route => route.fulfill({ json: {
@@ -45,7 +45,7 @@ test('platform administrators can create and switch to a workspace without reloa
   await expect(picker.getByRole('option', { name: created.name })).toHaveCount(1);
   await expect(picker).toHaveValue('operations-workspace');
 
-  const request = page.waitForRequest(request => new URL(request.url()).pathname === '/api/v1/projects'
+  const request = page.waitForRequest(request => new URL(request.url()).pathname === '/api/v1/system/stats'
     && request.headers()['x-workspace-id'] === created.id, { timeout: 8000 });
   await panel.getByRole('button', { name: '切换到 ' + created.name }).click();
   await request;

@@ -41,6 +41,13 @@ function scopedHeaders(workspace?: string, values?: HeadersInit) {
   return headers;
 }
 
+export async function fetchProjectHomeImage(workspace: string, project: string, signal: AbortSignal) {
+  const response = await fetch(apiPath + "/projects/" + encodeURIComponent(project) + "/home-image", {
+    headers: scopedHeaders(workspace), credentials: "same-origin", cache: "no-store", signal,
+  });
+  return response.ok && /^image\/(?:png|jpeg|gif|webp|avif)$/i.test(response.headers.get("content-type") ?? "") ? response.blob() : null;
+}
+
 export async function exportWorkspaceBackup(workspace: string, kind: "accounts" | "projects", passphrase: string, projectId?: string) {
   const response = await checked(await fetch("/workspace-transfer/" + kind + "/export", {
     method: "POST", headers: scopedHeaders(workspace, { "Content-Type": "application/json" }),

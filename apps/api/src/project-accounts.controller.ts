@@ -1,5 +1,5 @@
-import { Body, Controller, Delete, Get, Inject, Param, Patch, Post, Query, Req } from '@nestjs/common';
-import type { Request } from 'express';
+import { Body, Controller, Delete, Get, Inject, Param, Patch, Post, Query, Req, Res } from '@nestjs/common';
+import type { Request, Response } from 'express';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { getProvider, providerCatalog, providerCredentials, ProviderError } from '@560/deployments';
@@ -9,6 +9,8 @@ import { ApiContext, APP, type Identity } from './context.ts';
 import { ApiError, missing, name, page, pageQuery, paginated, parse, routing, slug, uuid } from './common.ts';
 import { accountsUsage, latestQuotaSnapshots, usageAccountSelect, usageMaxAgeMs } from './provider-usage.ts';
 import { adminUsageMetric, providerRecommendationInput, quotaReadings, quotaRequest, recommendAccounts } from './provider-quota.ts';
+import { projectHomeImage } from './project-home-image.ts';
+import { latestPublicRelease } from './public-sites.ts';
 
 const projectType = z.string().trim().min(1).max(60);
 const projectCover = z.string().trim().max(2048).transform((value, ctx) => {
@@ -124,6 +126,27 @@ export class ProjectAccountsController {
   @Get('projects/:id')
   async project(@Req() request: Request, @Param('id') id: string) {
     return projectIn(this.ctx, await this.ctx.identity(request, 'projects:read'), id);
+  }
+
+  @Get('projects/:id/home-image')
+  async homeImage(@Req() request: Request, @Param('id') id: string, @Res() response: Response) {
+    const actor = await this.ctx.identity(request, 'projects:read');
+    const project = await projectIn(this.ctx, actor, id);
+    const published = await latestPublicRelease(this.ctx.db, project.id, actor.workspaceId);
+    const version = published?.version ?? await this.ctx.db.projectVersion.findFirst({
+      where: { workspaceId: actor.workspaceId, projectId: project.id, deletedAt: null, project: { deletedAt: null } },
+      orderBy: { number: 'desc' },
+      select: { artifact: { select: { contentKey: true, manifest: true } } },
+    });
+    const image = version && await projectHomeImage(this.ctx.storage, version.artifact);
+    response.set('Cache-Control', 'private, no-store');
+    if (!image) { response.status(204).end(); return; }
+    response.set({
+      'Content-Type': image.type,
+      'Content-Length': String(image.bytes.length),
+      'X-Content-Type-Options': 'nosniff',
+      'Content-Security-Policy': "default-src 'none'; sandbox",
+    }).status(200).end(image.bytes);
   }
 
   @Patch('projects/:id')

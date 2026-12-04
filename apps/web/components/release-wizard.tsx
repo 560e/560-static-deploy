@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { releaseRecordsPath } from "./workspace-tabs";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, ArrowRight, Check, CheckCircle2, Folder, Globe2, Rocket, UploadCloud } from "lucide-react";
 import { type FormEvent, useCallback, useRef, useState } from "react";
@@ -124,7 +125,7 @@ export function ReleaseWizard({ workspace, projectId, versionId }: { workspace: 
     }
   }
 
-  if (!canWrite(workspace)) return <section className="panel"><Empty title="当前角色无法新建发布" action={<Go href="/deployments">查看发布记录</Go>} icon={Rocket} /></section>;
+  if (!canWrite(workspace)) return <section className="panel"><Empty title="当前角色无法新建发布" action={<Go href={releaseRecordsPath}>查看发布记录</Go>} icon={Rocket} /></section>;
   if (data?.project?.archivedAt) return <section className="panel"><Empty title="项目已归档" description="恢复项目后可继续发布。" action={<Go href={"/projects/" + data.project.id}>查看项目</Go>} icon={Folder} /></section>;
   const showVersion = existing && Boolean(available.data?.length);
   const invalidNext = step === 1 && (!file && !version || Boolean(version && !available.data?.some(value => value.id === version)));
@@ -136,7 +137,7 @@ export function ReleaseWizard({ workspace, projectId, versionId }: { workspace: 
   const artifactName = currentVersion?.artifact?.originalName ?? currentVersion?.artifact?.filename ?? currentVersion?.filename ?? file?.name;
   const selectedAccounts = modeAccounts.filter(account => selected.includes(account.id));
   return <>
-    <Header title="新建发布" eyebrow={<Link className="back-link" href={projectId ? "/projects/" + projectId : "/deployments"}><ArrowLeft size={15} />返回{projectId ? "项目" : "发布记录"}</Link>} />
+    <Header title="新建发布" eyebrow={<Link className="back-link" href={projectId ? "/projects/" + projectId : releaseRecordsPath}><ArrowLeft size={15} />返回{projectId ? "项目" : "发布记录"}</Link>} />
     <Problem message={error} retry={reload} />
     {loading && !data ? <Loading /> : data && <div className="page-columns release-wizard">
       <div className="page-column">
@@ -212,7 +213,7 @@ export function ReleaseWizard({ workspace, projectId, versionId }: { workspace: 
             {busy && <Loading label={busy} />}
           </div>
           <div className="wizard-actions">
-            {step > (projectId ? 1 : 0) ? <button className="button secondary" type="button" disabled={Boolean(busy) || frozen} onClick={() => { setStep(step - 1); setFailure(""); }}><ArrowLeft size={16} />上一步</button> : <Go href={projectId ? "/projects/" + projectId : "/deployments"} kind="ghost">取消</Go>}
+            {step > (projectId ? 1 : 0) ? <button className="button secondary" type="button" disabled={Boolean(busy) || frozen} onClick={() => { setStep(step - 1); setFailure(""); }}><ArrowLeft size={16} />上一步</button> : <Go href={projectId ? "/projects/" + projectId : releaseRecordsPath} kind="ghost">取消</Go>}
             <button type="submit" className="button primary" disabled={Boolean(busy) || invalidNext || (step === 2 && !selected.length)}>{step === 2 ? <><Rocket size={16} />{frozen ? "重试提交" : "提交发布"}</> : <>下一步<ArrowRight size={16} /></>}</button>
           </div>
         </form>

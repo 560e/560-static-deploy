@@ -18,7 +18,7 @@ async function setup(page: Page, role: string, account: {
     workspaces: [{ id: 'usage-workspace', name: '配额验收空间', role }],
   } }));
   await page.route('**/api/v1/system/stats', route => route.fulfill({ json: { connectedAccounts: 2 } }));
-  await page.route('**/api/v1/{projects,deployments}', route => route.fulfill({ json: { items: [] } }));
+  await page.route('**/api/v1/deployments?limit=4', route => route.fulfill({ json: { items: [] } }));
   await page.route('**/api/v1/provider-accounts/usage', route => route.fulfill({ json: { items: [account, sharedAccount] } }));
 }
 

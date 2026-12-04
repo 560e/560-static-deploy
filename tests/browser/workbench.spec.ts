@@ -114,7 +114,7 @@ test('the management console queues a real database-backed HTML release', async 
   await page.getByLabel('邮箱').fill('integration-admin@deploy.test');
   await page.getByLabel('密码', { exact: true }).fill('integration-only-strong-password');
   await page.getByRole('button', { name: '登录', exact: true }).click();
-  await expect(page.getByRole('link', { name: '发布记录' }).first()).toBeVisible();
+  await expect(page.getByRole('link', { name: '全部发布' })).toBeVisible();
   const session = await (await page.request.get('/api/v1/auth/session')).json();
   const id = randomUUID().slice(0, 8);
   const account = '浏览器验收账户 ' + id;

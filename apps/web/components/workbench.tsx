@@ -27,23 +27,25 @@ import { SiteCopyright, SiteSettingsPanel } from "./site-settings";
 import { SsoAccountPanel, useSso } from "./sso";
 import { Brand, Empty, Field, Loading, Problem } from "./ui";
 import { WorkspaceManagement } from "./workspace-management";
+import { ProviderUsagePage } from "./provider-usage";
 
 const navigation = [
   { heading: "工作空间", links: [
     { href: "/", label: "概览", icon: LayoutGrid },
     { href: "/projects", label: "项目", icon: Boxes },
-    { href: "/deployments", label: "发布记录", icon: Activity },
-    { href: "/accounts", label: "托管账户", icon: Server }
   ] },
   { heading: "管理", links: [
-    { href: "/team", label: "成员", icon: UsersRound },
-    { href: "/developer", label: "开发者", icon: KeyRound },
+    { href: "/accounts", label: "托管账户", icon: Server },
+    { href: "/team", label: "成员与权限", icon: UsersRound },
+    { href: "/developer", label: "开发接入", icon: KeyRound },
     { href: "/settings", label: "系统设置", icon: Settings2 },
-    { href: "/platform", label: "平台管理", icon: UsersRound }
+  ] },
+  { heading: "平台", globalOnly: true, links: [
+    { href: "/platform", label: "平台管理", icon: Activity }
   ] }
 ];
 
-const mobileNavigation = navigation[0].links.slice(0, 3);
+const mobileNavigation = [...navigation[0].links, navigation[1].links[0]];
 
 function currentPage(pathname: string, href: string) {
   return pathname === href || (href !== "/" && pathname.startsWith(href + "/"));
@@ -203,7 +205,8 @@ export function Workbench({ initialSiteSettings, initialSession, initialWorkspac
   }, [initialWorkspaceId, workspace?.id, workspaceId]);
   const parts = pathname.split("/").filter(Boolean);
   const newProject = parts[0] === "projects" && parts[1] === "new" && parts.length === 2;
-  const title = newProject ? "新建项目" : parts[0] === "deployments" && parts[1] === "new" ? "新建发布" : navigation.flatMap(group => group.links).find(item => currentPage(pathname, item.href))?.label ?? "工作台";
+  const navigationPath = parts[0] === "deployments" ? "/projects" : pathname;
+  const title = newProject ? "新建项目" : parts[0] === "deployments" && parts[1] === "new" ? "新建发布" : navigation.flatMap(group => group.links).find(item => currentPage(navigationPath, item.href))?.label ?? "工作台";
 
   function pickTheme(value: DisplayMode | null) {
     setBrowserMode(value);
@@ -278,14 +281,16 @@ export function Workbench({ initialSiteSettings, initialSession, initialWorkspac
   switch (parts[0]) {
     case undefined: screen = <Dashboard workspace={workspace} />; break;
     case "projects":
-      screen = newProject ? <NewProject key={workspace.id} workspace={workspace} /> : parts[1] ? <ProjectDetail key={pathname} workspace={workspace} id={parts[1]} /> : <Projects workspace={workspace} />;
+      screen = parts[1] === "releases" ? <Deployments workspace={workspace} /> :
+        newProject ? <NewProject key={workspace.id} workspace={workspace} /> :
+        parts[1] ? <ProjectDetail key={pathname} workspace={workspace} id={parts[1]} /> : <Projects workspace={workspace} />;
       break;
     case "deployments":
       screen = parts[1] === "new" ? <ReleaseWizard key={pathname} workspace={workspace} projectId={parts[2]} versionId={parts[3]} /> :
         parts[1] === "batch" && parts[2] ? <BatchDetail workspace={workspace} id={parts[2]} /> :
         parts[1] ? <ReleaseDetail key={pathname} workspace={workspace} id={parts[1]} /> : <Deployments workspace={workspace} />;
       break;
-    case "accounts": screen = <Accounts workspace={workspace} />; break;
+    case "accounts": screen = parts[1] === "usage" ? <ProviderUsagePage workspace={workspace} /> : <Accounts workspace={workspace} />; break;
     case "team": screen = <Team workspace={workspace} />; break;
     case "developer": screen = <Developer workspace={workspace} />; break;
     case "settings": screen = <Settings pathname={pathname} workspace={workspace} siteSettings={siteSettingsPanel} globalAdmin={session.user.globalAdmin}
@@ -305,16 +310,15 @@ export function Workbench({ initialSiteSettings, initialSession, initialWorkspac
           {session.workspaces.map(value => <option key={value.id} value={value.id}>{value.name}</option>)}
         </select>
       </label>}
-      <nav className="navigation" aria-label="主导航">{navigation.map(group => <div className="nav-group" key={group.heading}>
+      <nav className="navigation" aria-label="主导航">{navigation.filter(group => !group.globalOnly || session.user.globalAdmin).map(group => <div className="nav-group" key={group.heading}>
         <span>{group.heading}</span>{group.links.map(item => {
-          if (item.href === "/platform" && !session.user.globalAdmin) return null;
-          const selected = currentPage(pathname, item.href);
+          const selected = currentPage(navigationPath, item.href);
           return <Link key={item.href} href={item.href} aria-current={selected ? "page" : undefined} className={"nav-item" + (selected ? " selected" : "")} onClick={() => setMenuOpen(false)}>
             <span className="nav-icon"><item.icon size={17} strokeWidth={1.8} /></span>{item.label}
           </Link>;
         })}
       </div>)}</nav>
-      <div className="sidebar-foot"><Link href="/developer" className="nav-item" onClick={() => setMenuOpen(false)}><BookOpen size={18} strokeWidth={1.8} />接入指南<ArrowUpRight size={14} className="guide-arrow" /></Link><div className="identity">
+      <div className="sidebar-foot"><Link href="/developer#developer-guide" className="nav-item" onClick={() => setMenuOpen(false)}><BookOpen size={18} strokeWidth={1.8} />接入指南<ArrowUpRight size={14} className="guide-arrow" /></Link><div className="identity">
         <span className="avatar">{session.user.name?.slice(0, 1) || session.user.email.slice(0, 1).toUpperCase()}</span>
         <span><strong>{session.user.name || session.user.email}</strong><small>{roleNames[workspace.role] ?? workspace.role}</small></span>
         <button className="icon-button" aria-label="退出登录" title="退出登录" disabled={logoutBusy} onClick={() => void logout()}><LogOut size={17} /></button>
@@ -330,10 +334,10 @@ export function Workbench({ initialSiteSettings, initialSession, initialWorkspac
       <main className="content" id="main-content" data-view={parts[0] ?? "overview"} tabIndex={-1} key={workspace.id}>{logoutError && <Problem message={logoutError} />}{screen}</main>
       <SiteCopyright className="console-footer" text={settings.copyrightText} />
       <nav className="mobile-dock" aria-label="移动导航">
-        {mobileNavigation.map(item => <Link key={item.href} href={item.href} aria-current={currentPage(pathname, item.href) ? "page" : undefined}>
+        {mobileNavigation.map(item => <Link key={item.href} href={item.href} aria-current={currentPage(navigationPath, item.href) ? "page" : undefined}>
           <item.icon size={20} strokeWidth={1.9} /><span>{item.label}</span>
         </Link>)}
-        <button className={mobileNavigation.some(item => currentPage(pathname, item.href)) ? undefined : "selected"} type="button" ref={mobileMenuButton}
+        <button className={mobileNavigation.some(item => currentPage(navigationPath, item.href)) ? undefined : "selected"} type="button" ref={mobileMenuButton}
           aria-label="更多，打开导航" aria-expanded={menuOpen} aria-controls="console-sidebar" onClick={() => setMenuOpen(true)}>
           <Ellipsis size={22} /><span>更多</span>
         </button>

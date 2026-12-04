@@ -8,6 +8,7 @@ import { api, errorText, items, useDeploymentUpdates, useResource } from "../lib
 import { canWrite, deploymentActive, deploymentStatus, formatDate, providerNames, succeeded, webUrl, type Batch, type Deployment, type DeploymentLog, type Project, type Target, type Workspace } from "../lib/models";
 import { Empty, External, Go, Header, Loading, NewRelease, Problem, ProviderLabel, SectionHead, Status } from "./ui";
 import { useUnifiedPublicLink, type UnifiedPublicLink } from "./publishing-links";
+import { releaseRecordsPath, WorkspaceTabs } from "./workspace-tabs";
 
 const releaseFilters = [
   { value: "all", label: "全部状态" },
@@ -74,7 +75,8 @@ export function Deployments({ workspace }: { workspace: Workspace }) {
   const deployments = matches?.filter(deployment => filter === "all" || releaseGroup(deployment) === filter);
   const hasFilters = Boolean(searchTerm || filter !== "all" || provider !== "all");
   return <>
-    <Header title="发布记录" actions={canWrite(workspace) && <NewRelease />} />
+    <Header title="项目" actions={canWrite(workspace) && <NewRelease />} />
+    <WorkspaceTabs group="projects" secondary />
     <Problem message={result.error} retry={result.reload} />
     <section className="panel form-panel release-records">
       <SectionHead title="任务列表" action={<button className="button secondary" onClick={result.reload} disabled={result.loading}><RefreshCw size={16} />刷新</button>} />
@@ -104,7 +106,7 @@ export function BatchDetail({ workspace, id }: { workspace: Workspace; id: strin
   useDeploymentUpdates(workspace.id, result.reload, Boolean(counts?.active));
   const publicLink = useUnifiedPublicLink(workspace.id, batch?.deployments.some(row => row.mode === "PRODUCTION") ? projectId : undefined, Boolean(counts?.active));
   return <>
-    <Header title="发布批次" eyebrow={<Link className="back-link" href="/deployments"><ArrowLeft size={15} />发布记录</Link>} actions={<button className="button secondary" onClick={result.reload} disabled={result.loading}><RefreshCw size={16} />刷新</button>} />
+    <Header title="发布批次" eyebrow={<Link className="back-link" href={releaseRecordsPath}><ArrowLeft size={15} />发布记录</Link>} actions={<button className="button secondary" onClick={result.reload} disabled={result.loading}><RefreshCw size={16} />刷新</button>} />
     <Problem message={result.error} retry={result.reload} />
     {!batch || !counts ? result.loading && <Loading /> : <div className="page-columns release-batch">
       <section className="panel form-panel release-records"><SectionHead title="各托管目标" />
@@ -206,7 +208,7 @@ export function ReleaseDetail({ workspace, id }: { workspace: Workspace; id: str
   const askSync = writable && needsReconcile && !live;
   const askRetry = writable && status === "FAILED";
   return <>
-    <Header title="发布详情" description={current?.project?.name ?? current?.target?.name} eyebrow={<Link className="back-link" href="/deployments"><ArrowLeft size={15} />发布记录</Link>} actions={
+    <Header title="发布详情" description={current?.project?.name ?? current?.target?.name} eyebrow={<Link className="back-link" href={releaseRecordsPath}><ArrowLeft size={15} />发布记录</Link>} actions={
       current && <button className="button secondary" onClick={result.reload} disabled={result.loading}><RefreshCw size={16} />刷新</button>
     } />
     <Problem message={result.error ?? failure} retry={result.error ? result.reload : undefined} />

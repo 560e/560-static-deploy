@@ -239,10 +239,15 @@ export class DeploymentsController {
       projectId: uuid.optional(),
       status: z.enum(['QUEUED','VALIDATING','PREPARING','UPLOADING','DEPLOYING','VERIFYING','SUCCESS','FAILED','CANCELED','UNKNOWN']).optional(),
     }), query);
-    return paginated(await this.ctx.db.deployment.findMany({
+    const deployments = await this.ctx.db.deployment.findMany({
       where: { workspaceId: actor.workspaceId, projectId, status },
-      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], select: publicDeployment, ...pageQuery(query),
-    }), page(query).limit);
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      select: { ...publicDeployment, batch: { select: { project: { select: { id: true, name: true, deletedAt: true, workspaceId: true } } } } },
+      ...pageQuery(query),
+    });
+    return paginated(deployments.map(({ batch: { project }, ...deployment }) => ({
+      ...deployment, ...(!project.deletedAt && project.workspaceId === actor.workspaceId && { project: { id: project.id, name: project.name } }),
+    })), page(query).limit);
   }
 
   @Get('deployment-batches/:id')

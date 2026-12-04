@@ -6,6 +6,7 @@ import { api, errorText, items, useResource } from "../lib/api";
 import { canAdmin, formatDate, providerNames, roleNames, type Account, type ApiToken, type Member, type Provider, type ProviderId, type Workspace } from "../lib/models";
 import { Empty, Field, Header, Loading, Problem, ProviderMark, SectionHead, Status } from "./ui";
 import { WorkspaceBackup } from "./workspace-backup";
+import { WorkspaceTabs } from "./workspace-tabs";
 
 function accountIdField(provider: ProviderId) {
   return provider === "vercel" ? {
@@ -102,6 +103,7 @@ export function Accounts({ workspace }: { workspace: Workspace }) {
       <button type="button" className="button secondary" aria-expanded={showBackup} onClick={() => setShowBackup(!showBackup)}>导入导出</button>
       <button type="button" className="button primary" disabled={Boolean(busy)} onClick={() => { setShow(!show); setActive(null); setFailure(""); setSuccess(""); }}><Plus size={17} />连接账户</button>
     </>} />
+    <WorkspaceTabs group="accounts" />
     {showBackup && writable && <WorkspaceBackup key={workspace.id} workspace={workspace} kind="accounts" onImported={result.reload} onClose={() => setShowBackup(false)} />}
     <Problem message={result.error ?? (active?.mode === "edit" ? undefined : failure)} retry={result.error ? result.reload : undefined} />
     {success && <div className="notice good" role="status"><CheckCircle2 size={17} />{success}</div>}
@@ -254,7 +256,7 @@ export function Team({ workspace }: { workspace: Workspace }) {
     finally { setBusy(false); }
   }
   return <>
-    <Header title="成员" description="管理工作空间成员和角色。" actions={writable && <button className="button primary" onClick={() => setShow(!show)}><Plus size={17} />添加成员</button>} />
+    <Header title="成员与权限" description="管理工作空间成员和角色。" actions={writable && <button className="button primary" onClick={() => setShow(!show)}><Plus size={17} />添加成员</button>} />
     <Problem message={result.error ?? failure} retry={result.error ? result.reload : undefined} />
     <div className={roleCounts.size > 0 ? "page-columns" : "page-column"}>
       <div className="page-column">
@@ -424,7 +426,7 @@ export function Developer({ workspace }: { workspace: Workspace }) {
   }
 
   return <>
-    <Header title="开发者" description="管理访问令牌和发布通知，接入 REST API、CLI 和 MCP。" actions={writable && <button className="button primary" onClick={() => { setShow(!show); setFailure(""); }}><Plus size={17} />创建令牌</button>} />
+    <Header title="开发接入" description="管理访问令牌和发布通知，接入 REST API、CLI 和 MCP。" actions={writable && <button className="button primary" onClick={() => { setShow(!show); setFailure(""); }}><Plus size={17} />创建令牌</button>} />
     <Problem message={result.error ?? failure} retry={result.error ? result.reload : undefined} />
     <div className={writable ? "page-columns" : "page-column"}>
       {writable && <div className="page-column">
@@ -465,7 +467,7 @@ export function Developer({ workspace }: { workspace: Workspace }) {
         </section>
         <WebhookSettings key={id} workspaceId={id} />
       </div>}
-      <section className="panel form-panel admin-guide" aria-label="接入指南">
+      <section className="panel form-panel admin-guide" id="developer-guide" aria-label="接入指南">
         <SectionHead title="接入指南" />
         <div className="admin-guide-list">
           <div className="admin-icon-row">

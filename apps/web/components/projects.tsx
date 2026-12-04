@@ -1,12 +1,11 @@
 "use client";
 
-import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Activity, Archive, ArrowLeft, ArrowRight, ArrowUpRight, CheckCircle2, ChevronRight, CircleMinus, CircleX, Clock3, Cloud, CloudOff, Download, Flag, Folder, Globe2, HardDrive, Layers3, LayoutGrid, List, Plus, RefreshCw, Search, Trash2, TriangleAlert, X } from "lucide-react";
 import { type FormEvent, useCallback, useId, useState } from "react";
 import { api, downloadVersion, errorText, items, useDeploymentUpdates, useResource } from "../lib/api";
-import { canAdmin, canWrite, defaultProjectType, deploymentActive, succeeded, formatBytes, formatDate, providerNames, webUrl, type Deployment, type Domain, type Project, type Stats, type Target, type Version, type Workspace } from "../lib/models";
+import { canAdmin, canWrite, defaultProjectType, deploymentActive, deploymentStatus, formatBytes, formatDate, providerNames, webUrl, type Deployment, type Domain, type Project, type Stats, type Target, type Version, type Workspace } from "../lib/models";
 import { projectReleaseStatus } from "../lib/project-release-status";
 import { DeploymentTable } from "./deployments";
 import { GitHubSource } from "./github-source";
@@ -15,75 +14,70 @@ import { ProjectMigration } from "./project-migration";
 import { ProviderUsage } from "./provider-usage";
 import { ProjectPublicLinkPanel } from "./publishing-links";
 import { WorkspaceBackup } from "./workspace-backup";
+import { ProjectCardCover } from "./project-card-cover";
+import { releaseRecordsPath, WorkspaceTabs } from "./workspace-tabs";
 import { Empty, External, Field, Go, Header, Loading, NewRelease, Problem, ProviderLabel, ProviderMark, SectionHead, Status, TextLink } from "./ui";
 
-const ReleaseTrend = dynamic(() => import("./release-trend"), { ssr: false, loading: () => <div className="chart"><Loading /></div> });
+const recentReleaseLimit = 4;
 
 export function Dashboard({ workspace }: { workspace: Workspace }) {
   const load = useCallback(async (signal: AbortSignal) => {
     const id = workspace.id;
-    const [stats, deployments, projects] = await Promise.allSettled([
+    const [stats, deployments] = await Promise.allSettled([
       api<Stats>("/system/stats", id, { signal }),
-      items<Deployment>("/deployments", id, signal), items<Project>("/projects", id, signal)
+      api<{ items: Deployment[] }>("/deployments?limit=" + recentReleaseLimit, id, { signal }),
     ]);
-    const diagnostics = [stats, deployments, projects].filter(result => result.status === "rejected").map(result => errorText(result.reason));
+    const diagnostics = [stats, deployments].filter(result => result.status === "rejected").map(result => errorText(result.reason));
     return {
       stats: stats.status === "fulfilled" ? stats.value : undefined,
-      deployments: deployments.status === "fulfilled" ? deployments.value : undefined,
-      projects: projects.status === "fulfilled" ? projects.value : undefined,
+      deployments: deployments.status === "fulfilled" ? deployments.value.items : undefined,
       failure: [...new Set(diagnostics)].join(" · ")
     };
   }, [workspace.id]);
   const result = useResource(["dashboard", workspace.id], load);
   const stats = result.data?.stats;
   const recent = result.data?.deployments;
-  const projects = result.data?.projects;
+  useDeploymentUpdates(workspace.id, result.reload, Boolean(recent?.some(deploymentActive)));
   const writable = canWrite(workspace);
-  const featured = recent?.find(release => succeeded(release.status));
-  const featuredProject = featured && (featured.project?.name ?? projects?.find(project => project.id === featured.projectId)?.name);
   const statCards = [
-    { name: "静态项目", value: stats?.projects ?? projects?.length, link: "/projects" },
-    { name: "已上线项目", value: stats?.online ?? projects?.filter(project => project.targets?.some(target => target.currentVersionId && target.url)).length, link: "/projects" },
+    { name: "静态项目", value: stats?.projects, link: "/projects" },
+    { name: "已上线项目", value: stats?.online, link: "/projects" },
     { name: "已连接账户", value: stats?.connectedAccounts, link: "/accounts" },
-    { name: "发布次数", value: stats?.deployments ?? recent?.length, link: "/deployments" }
+    { name: "发布次数", value: stats?.deployments, link: releaseRecordsPath }
   ];
   return <div className="page-column project-dashboard">
     <Header title="工作台概览" description={workspace.name} actions={writable && <Go href="/deployments/new" kind="primary">开始发布<ArrowRight size={16} /></Go>} />
-    <section className={"dashboard-command" + (featured && featuredProject ? " has-feature" : "")} aria-label="工作空间概况">
-      <ul className="panel dashboard-summary" aria-label="工作空间统计" role="list">
+    <section className="panel dashboard-command" aria-label="工作空间概况">
+      <ul className="dashboard-summary" aria-label="工作空间统计" role="list">
         {statCards.map(({ name, value, link }) => <li key={name}><Link href={link} className="dashboard-stat">
           <span><span className="stat-name">{name}</span><strong>{value?.toLocaleString("zh-CN") ?? "—"}</strong></span>
           <ChevronRight size={15} aria-hidden="true" />
         </Link></li>)}
       </ul>
-      {featured && featuredProject && <Link className="panel dashboard-feature" href={"/deployments/" + featured.id}>
-        <span className="dashboard-feature-top"><span>最近成功发布</span><ArrowUpRight size={16} aria-hidden="true" /></span>
-        <strong>{featuredProject}</strong>
-        <span className="dashboard-feature-meta"><ProviderLabel provider={featured.provider ?? featured.target?.provider} /><time dateTime={featured.createdAt}>{formatDate(featured.createdAt)}</time></span>
-      </Link>}
+      <div className="dashboard-recent" role="region" aria-label="近期发布">
+        <SectionHead title="近期发布" action={<TextLink href={releaseRecordsPath}>全部发布</TextLink>} />
+        <Problem message={result.error ?? result.data?.failure} retry={result.reload} />
+        {recent?.length ? <ul className="recent-release-list" role="list">{recent.slice(0, recentReleaseLimit).map(release => {
+          const provider = release.provider ?? release.target?.provider;
+          return <li key={release.id}><Link href={"/deployments/" + release.id}>
+            <strong>{release.project?.name ?? release.target?.name ?? "静态项目"}</strong>
+            <span className="recent-release-provider">{provider ? providerNames[provider] : "—"}</span>
+            <time dateTime={release.createdAt}>{formatDate(release.createdAt)}</time>
+            <Status value={deploymentStatus(release)} />
+            <ArrowUpRight size={15} aria-hidden="true" />
+          </Link></li>;
+        })}</ul> : result.loading ? <Loading /> : recent && <p className="settings-empty">暂无发布记录</p>}
+      </div>
     </section>
-    <Problem message={result.error ?? result.data?.failure} retry={result.reload} />
-    <section className="panel dash-panel dashboard-recent"><SectionHead title="近期发布" action={<TextLink href="/deployments">查看发布记录</TextLink>} />
-      {recent?.length ? <DeploymentTable deployments={recent.slice(0, 5)} projects={projects} /> : result.loading ? <Loading /> : <Empty title={recent ? "暂无发布记录" : "发布记录暂不可用"} icon={Activity} />}
-    </section>
-    <div className="page-columns panel-row dashboard-analysis">
-      <section className="panel dash-panel dashboard-trend"><SectionHead title="发布趋势" description="近 7 天的发布任务" action={<span className="chart-legend"><i aria-hidden="true" />发布成功<i aria-hidden="true" />其他发布</span>} />
-        {recent ? <ReleaseTrend data={recent} /> : result.loading ? <Loading /> : <Empty title="发布趋势暂不可用" icon={Activity} />}
-      </section>
-      <section className="panel dash-panel dashboard-projects"><SectionHead title="项目速览" action={<TextLink href="/projects">全部项目</TextLink>} />
-        {projects?.length ? <div className="compact-list">{projects.slice(0, 4).map(project => <Link key={project.id} href={"/projects/" + project.id}><span className="item-icon"><Folder size={18} /></span><span><strong>{project.name}</strong><small>{project.slug}</small></span><ChevronRight size={16} /></Link>)}</div> :
-          result.loading ? <Loading /> : <Empty title={projects ? "暂无项目" : "项目列表暂不可用"} description={projects && "创建发布后，项目会显示在这里。"} icon={Folder} />}
-      </section>
-    </div>
-    <ProviderUsage key={workspace.id} workspace={workspace} />
+    <ProviderUsage key={workspace.id} workspace={workspace} summary />
   </div>;
 }
 
-function ProjectCover({ source, placeholder = false }: { source?: string | null; placeholder?: boolean }) {
+function ProjectCover({ source }: { source?: string | null }) {
   const [unavailable, setUnavailable] = useState("");
   const url = webUrl(source);
   if (!url?.startsWith("https://") || unavailable === url) {
-    return placeholder ? <div className="project-cover project-cover-placeholder" aria-hidden="true"><Folder size={16} strokeWidth={1.5} /></div> : null;
+    return null;
   }
   return <img className="project-cover" src={url} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer"
     onError={() => setUnavailable(url)} />;
@@ -128,6 +122,7 @@ export function Projects({ workspace }: { workspace: Workspace }) {
       {canAdmin(workspace) && <button type="button" className="button secondary" aria-expanded={showBackup} onClick={() => setShowBackup(!showBackup)}>导入导出</button>}
       <Go href="/projects/new"><Plus size={17} />新建项目</Go><NewRelease />
     </>} />
+    <WorkspaceTabs group="projects" />
     {showBackup && canAdmin(workspace) && <WorkspaceBackup key={workspace.id} workspace={workspace} kind="projects" onImported={reload} onClose={() => setShowBackup(false)} />}
     <div className="panel toolbar project-catalog-toolbar">
       <label className="search"><Search size={17} /><input type="search" aria-label="搜索项目" placeholder="搜索项目名称或标识" value={query} onChange={event => setQuery(event.target.value)} /></label>
@@ -140,7 +135,7 @@ export function Projects({ workspace }: { workspace: Workspace }) {
     <Problem message={error} retry={reload} />
     {projects?.length ? <ul className={view === "cards" ? "project-grid" : "panel project-list"} aria-label={view === "cards" ? "项目卡片" : "项目列表"} role="list">{projects.map(project => <li key={project.id}>
       <Link className={view === "cards" ? "panel project-catalog-card" : "project-catalog-row"} href={"/projects/" + project.id}>
-        {view === "cards" ? <ProjectCover source={project.coverUrl} placeholder /> : <span className="item-icon"><Folder size={19} /></span>}
+        {view === "cards" ? <ProjectCardCover project={project} workspaceId={workspace.id} /> : <span className="item-icon"><Folder size={19} /></span>}
         <div className="project-catalog-identity"><h2>{project.name}</h2><code>{project.slug}</code>{project.description && <p>{project.description}</p>}</div>
         <div className="project-catalog-meta">
           <span>{project.projectType ?? defaultProjectType}<span aria-hidden="true"> · </span>{project.routing === "SPA" ? "SPA 路由" : "静态路由"}</span>
@@ -191,7 +186,7 @@ function ProjectSettings({ workspace, project, reload }: { workspace: Workspace;
               <Field label="项目类型"><input name="projectType" defaultValue={project.projectType ?? defaultProjectType} required maxLength={60} /></Field>
             </div>
             <Field label="项目说明"><textarea name="description" defaultValue={project.description ?? ""} rows={3} maxLength={1000} /></Field>
-            <Field label="封面图片地址" help="填写公网 HTTPS 图片地址。留空可清除封面。"><input name="coverUrl" type="url" maxLength={2048} defaultValue={project.coverUrl ?? ""} placeholder="https://example.com/cover.png" /></Field>
+            <Field label="封面图片地址" help="填写公网 HTTPS 图片地址。留空时尝试从项目首页提取封面。"><input name="coverUrl" type="url" maxLength={2048} defaultValue={project.coverUrl ?? ""} placeholder="https://example.com/cover.png" /></Field>
           </div></fieldset>
           <fieldset className="field-group" disabled={!editable}><legend>站点访问</legend><div className="field-group-body">
             <Field label="路由模式"><select name="routing" defaultValue={project.routing}><option value="STATIC">静态文件</option><option value="SPA">单页应用（SPA）</option></select></Field>

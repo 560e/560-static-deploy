@@ -5,7 +5,8 @@ import { Cloud, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { api, errorText, items } from "../lib/api";
 import { canAdmin, formatDate, providerNames, type ProviderId, type Workspace } from "../lib/models";
-import { Empty, Loading, Problem, ProviderMark, SectionHead, Status, TextLink } from "./ui";
+import { Empty, Header, Loading, Problem, ProviderMark, SectionHead, Status, TextLink } from "./ui";
+import { accountUsagePath, WorkspaceTabs } from "./workspace-tabs";
 
 const limitSources = { PROVIDER_API: "托管方接口", ADMIN_CONFIG: "管理员配置", PLAN_REFERENCE: "套餐参考" };
 const usageMaxAge = 15 * 60 * 1000;
@@ -38,20 +39,21 @@ function count(value: number | null) {
   return value?.toLocaleString("zh-CN") ?? "未知";
 }
 
-function AccountUsageCard({ account, refresh, status }: {
+function AccountUsageCard({ account, refresh, status, summary }: {
   account: AccountUsage;
   refresh?: () => void;
   status?: RefreshStatus;
+  summary: boolean;
 }) {
   const nameId = useId();
   const shared = account.scope === "WORKSPACE";
-  return <article className="provider-usage-card" aria-labelledby={nameId}>
+  return <article className="provider-usage-card" aria-labelledby={nameId} data-shared={shared}>
     <header className="provider-usage-card-head">
       <div className="provider-usage-identity"><ProviderMark provider={account.provider} /><div><h3 id={nameId}>{account.name}</h3><small>{providerNames[account.provider]}</small></div></div>
       <Status value={account.enabled ? account.connection : "DISABLED"} />
     </header>
     <dl className="provider-usage-metrics">
-      <div className="provider-usage-primary"><dt>工作空间已发布</dt><dd>{count(account.published)}</dd></div>
+      <div className="provider-usage-primary"><dt title={summary ? "本工作空间已发布项目" : undefined}>{summary ? "已发布项目" : "工作空间已发布"}</dt><dd>{count(account.published)}</dd></div>
       {!shared && <>
         <div><dt>剩余名额</dt><dd>{account.isUnlimited ? "无限制" : count(account.remaining)}</dd></div>
         <div><dt>托管方可见项目</dt><dd>{count(account.remoteUsed)}</dd></div>
@@ -71,7 +73,15 @@ function AccountUsageCard({ account, refresh, status }: {
   </article>;
 }
 
-export function ProviderUsage({ workspace }: { workspace: Workspace }) {
+export function ProviderUsagePage({ workspace }: { workspace: Workspace }) {
+  return <>
+    <Header title="托管账户" />
+    <WorkspaceTabs group="accounts" secondary />
+    <ProviderUsage key={workspace.id} workspace={workspace} />
+  </>;
+}
+
+export function ProviderUsage({ workspace, summary = false }: { workspace: Workspace; summary?: boolean }) {
   const queryClient = useQueryClient();
   const queryKey = useMemo(() => ["provider-usage", workspace.id], [workspace.id]);
   const { data, error, isPending, isSuccess, dataUpdatedAt, refetch } = useQuery({
@@ -113,13 +123,14 @@ export function ProviderUsage({ workspace }: { workspace: Workspace }) {
     for (const account of stale.slice(0, automaticRefreshBatchSize)) void refresh(account, false);
   }, [admin, data, dataUpdatedAt, isSuccess, refresh]);
 
-  return <section className="panel dash-panel provider-usage" aria-label="托管账户用量">
-    <SectionHead title="托管账户用量" description="本工作空间已发布项目按项目去重。托管方可见项目数按账户统计。"
-      action={<TextLink href="/accounts">账户设置</TextLink>} />
+  const shown = summary ? data?.slice(0, 3) : data;
+  return <section className={"panel dash-panel provider-usage" + (summary ? " provider-usage-summary" : "")} aria-label="托管账户用量">
+    <SectionHead title="托管账户用量" description={summary ? undefined : "本工作空间已发布项目按项目去重。托管方可见项目数按账户统计。"}
+      action={summary && <TextLink href={accountUsagePath}>全部用量</TextLink>} />
     <Problem message={error ? "托管账户用量加载失败 · " + errorText(error) : undefined} retry={() => void refetch()} />
-    {isPending ? <Loading /> : data?.length ? <div className="provider-usage-grid">
-      {data.map(account => <AccountUsageCard key={account.id} account={account} status={status[account.id]}
+    {isPending ? <Loading /> : shown?.length ? <div className="provider-usage-grid">
+      {shown.map(account => <AccountUsageCard key={account.id} account={account} status={status[account.id]} summary={summary}
         refresh={admin && canRefresh(account) ? () => void refresh(account, true) : undefined} />)}
-    </div> : data && <Empty title="暂无托管账户" icon={Cloud} />}
+    </div> : data && (summary ? <p className="settings-empty">暂无托管账户</p> : <Empty title="暂无托管账户" icon={Cloud} />)}
   </section>;
 }

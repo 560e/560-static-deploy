@@ -43,6 +43,33 @@ test('project browsing toggles between views and settings can update or clear th
   expect(project).toMatchObject({ projectType: '内部手册', coverUrl: null });
 });
 
+test('project cards prefer a manual cover, then show scoped homepage artwork or a placeholder', async ({ page }) => {
+  await login(page);
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+nmSgAAAAASUVORK5CYII=', 'base64');
+  const requests: string[] = [];
+  await page.route(coverUrl, route => route.fulfill({ contentType: 'image/png', body: png }));
+  await page.route('**/api/v1/projects/*/home-image', route => {
+    const id = new URL(route.request().url()).pathname.split('/').at(-2)!;
+    requests.push(id);
+    expect(route.request().headers()['x-workspace-id']).toBe('metadata-workspace');
+    return id === 'auto' ? route.fulfill({ contentType: 'image/png', body: png }) : route.fulfill({ status: 204 });
+  });
+  await page.route('**/api/v1/projects', route => route.fulfill({ json: { items: [
+    { id: 'manual', name: '手动封面项目', slug: 'manual', routing: 'STATIC', coverUrl },
+    { id: 'auto', name: '首页预览项目', slug: 'auto', routing: 'STATIC' },
+    { id: 'none', name: '无封面项目', slug: 'none', routing: 'STATIC' },
+  ] } }));
+  await page.goto('/projects');
+  const cards = page.getByRole('list', { name: '项目卡片' });
+  await expect(cards.getByRole('img', { name: '项目封面' })).toHaveAttribute('src', coverUrl);
+  const preview = cards.getByRole('img', { name: '首页预览' });
+  await expect(preview).toHaveAttribute('src', /^blob:/);
+  await expect.poll(() => preview.evaluate(node => (node as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+  await expect(cards.getByText('暂无首页预览')).toBeVisible();
+  expect(requests).toContain('auto');
+  expect(requests).not.toContain('manual');
+});
+
 test('project overview compares active target versions with the latest saved artifact', async ({ page }) => {
   await login(page);
   await page.route(projectPath, route => route.fulfill({ json: { id: projectId, name: '版本比较', slug: 'version-compare', routing: 'STATIC' } }));

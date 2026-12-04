@@ -72,10 +72,10 @@ test('the workspace picker switches scope when more than one workspace is availa
   await page.goto('/projects');
   const picker = page.getByRole('combobox', { name: '切换工作空间' });
   await expect(picker).toHaveValue(session.workspaces[0].id);
-  const secondProjects = page.waitForRequest(request =>
-    new URL(request.url()).pathname === '/api/v1/projects' && request.headers()['x-workspace-id'] === second.id, { timeout: 8000 });
+  const secondStats = page.waitForRequest(request =>
+    new URL(request.url()).pathname === '/api/v1/system/stats' && request.headers()['x-workspace-id'] === second.id, { timeout: 8000 });
   await picker.selectOption(second.id);
-  await secondProjects;
+  await secondStats;
   await expect(page.getByRole('heading', { name: '工作台概览' })).toBeVisible();
   await expect(picker).toHaveValue(second.id);
   await page.reload();
