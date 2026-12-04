@@ -255,7 +255,7 @@ export function Workbench({ initialSiteSettings }: { initialSiteSettings: SiteSe
     <aside id="console-sidebar" className={"sidebar " + (menuOpen ? "open" : "")}>
       <Link href="/" className="brand-link" onClick={() => setMenuOpen(false)}><Brand settings={settings} /></Link>
       <button ref={mobileDismissButton} className="icon-button mobile-dismiss" aria-label="关闭导航" onClick={dismissNavigation}><X size={19} /></button>
-      <label className="workspace-picker"><span className="workspace-icon">{workspace.name.slice(0, 1).toUpperCase()}</span><span><small>当前工作空间</small><strong>{workspace.name}</strong></span><ChevronDown size={16} />
+      {session.workspaces.length > 1 && <label className="workspace-picker"><span className="workspace-icon">{workspace.name.slice(0, 1).toUpperCase()}</span><span><small>当前工作空间</small><strong>{workspace.name}</strong></span><ChevronDown size={16} />
         <select aria-label="切换工作空间" value={workspace.id} onChange={event => {
           const value = event.target.value;
           localStorage.setItem("560deploy-workspace", value);
@@ -265,7 +265,7 @@ export function Workbench({ initialSiteSettings }: { initialSiteSettings: SiteSe
         }}>
           {session.workspaces.map(value => <option key={value.id} value={value.id}>{value.name}</option>)}
         </select>
-      </label>
+      </label>}
       <nav className="navigation" aria-label="主导航">{navigation.map(group => <div className="nav-group" key={group.heading}>
         <span>{group.heading}</span>{group.links.map(item => {
           if (item.href === "/platform" && !session.user.globalAdmin) return null;

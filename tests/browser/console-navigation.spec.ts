@@ -41,6 +41,7 @@ test('mobile navigation exposes the active route and returns keyboard focus when
   await expect(open).toBeVisible();
   await open.click();
   await expect(menu.getByRole('link', { name: '系统设置' })).toBeVisible();
+  await expect(page.getByRole('combobox', { name: '切换工作空间' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: '关闭导航', exact: true })).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(menu).toBeHidden();
@@ -51,6 +52,34 @@ test('mobile navigation exposes the active route and returns keyboard focus when
   await expect(page).toHaveURL(/\/settings$/);
   await expect(menu).toBeHidden();
   await expect(dock).toBeVisible();
+});
+
+test('a single workspace has no sidebar picker and still scopes project requests', async ({ page }) => {
+  const projects = page.waitForRequest('**/api/v1/projects');
+  await openProjects(page);
+  expect((await projects).headers()['x-workspace-id']).toBe(session.workspaces[0].id);
+  await expect(page.getByRole('navigation', { name: '主导航' })).toBeVisible();
+  await expect(page.getByRole('combobox', { name: '切换工作空间' })).toHaveCount(0);
+});
+
+test('the workspace picker switches scope when more than one workspace is available', async ({ page }) => {
+  const second = { id: 'other-workspace', name: '另一工作空间', role: 'MEMBER' };
+  await page.route('**/api/v1/{projects,deployments,provider-accounts}', route => route.fulfill({ json: { items: [] } }));
+  await page.route('**/api/v1/system/stats', route => route.fulfill({ json: {} }));
+  await page.route('**/api/v1/auth/session', route => route.fulfill({ json: {
+    ...session, workspaces: [...session.workspaces, second],
+  } }));
+  await page.goto('/projects');
+  const picker = page.getByRole('combobox', { name: '切换工作空间' });
+  await expect(picker).toHaveValue(session.workspaces[0].id);
+  const secondProjects = page.waitForRequest(request =>
+    new URL(request.url()).pathname === '/api/v1/projects' && request.headers()['x-workspace-id'] === second.id, { timeout: 8000 });
+  await picker.selectOption(second.id);
+  await secondProjects;
+  await expect(page.getByRole('heading', { name: '工作台概览' })).toBeVisible();
+  await expect(picker).toHaveValue(second.id);
+  await page.reload();
+  await expect(picker).toHaveValue(second.id);
 });
 
 test('the first keyboard stop can skip desktop navigation', async ({ page }) => {
