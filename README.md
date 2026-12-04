@@ -13,6 +13,7 @@
 [![NestJS API](https://img.shields.io/badge/API-NestJS-4338ca?style=flat-square&logo=nestjs&logoColor=white)](docs/DEVELOPERS.md)
 [![PostgreSQL 数据库](https://img.shields.io/badge/Data-PostgreSQL-4338ca?style=flat-square&logo=postgresql&logoColor=white)](docs/DATABASE_DESIGN.md)
 [![Docker Compose 部署](https://img.shields.io/badge/Deploy-Docker%20Compose-4338ca?style=flat-square&logo=docker&logoColor=white)](docs/OPERATIONS.md#docker-compose)
+[![MIT 开源许可](https://img.shields.io/badge/License-MIT-4338ca?style=flat-square)](LICENSE)
 
 [支持的托管平台](#支持的托管平台) · [首次发布](#首次发布) · [技术架构](#技术架构) · [本地运行](#本地运行) · [生产部署](#生产部署)
 
@@ -146,6 +147,10 @@ docker compose --env-file /etc/560deploy/compose.env up --build --detach --wait
 
 - [开发计划](docs/DEVELOPMENT_PLAN.md) · [验收记录](docs/ACCEPTANCE.md) · [静态样例](examples/README.md)
 - [总体架构](docs/ARCHITECTURE.md) · [托管平台能力矩阵](docs/PROVIDER_CAPABILITIES.md) · [第三方许可](docs/THIRD_PARTY_LICENSES.md)
+
+## 开源许可
+
+项目采用 [MIT License](LICENSE)。第三方依赖及组件适用各自的许可证，参见[第三方许可](docs/THIRD_PARTY_LICENSES.md)。
 
 ---
 

@@ -1,5 +1,6 @@
 {
   "name": "560-static-deploy",
+  "license": "MIT",
   "private": true,
   "type": "module",
   "packageManager": "pnpm@10.13.1",
