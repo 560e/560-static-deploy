@@ -6,15 +6,15 @@
 
 **560 Static Deploy**
 
-上传一次静态产物，将同一个不可变版本发布到多个托管平台。<br>
-在一个管理台查看版本、域名和实际 HTTPS 验证结果。
+面向开发与运维团队的自托管静态发布平台。<br>
+上传一次构建产物，在同一个管理台完成多平台发布、HTTPS 验证和历史版本恢复。
 
 [![Next.js 管理台](https://img.shields.io/badge/Web-Next.js-4338ca?style=flat-square&logo=nextdotjs&logoColor=white)](docs/ARCHITECTURE.md)
 [![NestJS API](https://img.shields.io/badge/API-NestJS-4338ca?style=flat-square&logo=nestjs&logoColor=white)](docs/DEVELOPERS.md)
 [![PostgreSQL 数据库](https://img.shields.io/badge/Data-PostgreSQL-4338ca?style=flat-square&logo=postgresql&logoColor=white)](docs/DATABASE_DESIGN.md)
 [![Docker Compose 部署](https://img.shields.io/badge/Deploy-Docker%20Compose-4338ca?style=flat-square&logo=docker&logoColor=white)](docs/OPERATIONS.md#docker-compose)
 
-[支持的托管平台](#支持的托管平台) · [功能](#功能) · [技术架构](#技术架构) · [本地运行](#本地运行) · [生产部署](docs/OPERATIONS.md)
+[支持的托管平台](#支持的托管平台) · [首次发布](#首次发布) · [技术架构](#技术架构) · [本地运行](#本地运行) · [生产部署](#生产部署)
 
 </div>
 
@@ -26,6 +26,17 @@
 ![项目管理台的四列卡片，包含封面、发布状态和直达链接](docs/screenshots/projects.png)
 
 </details>
+
+## 项目简介
+
+五六零静态项目发布平台由**五六零人工智能科技（北海）有限公司**开发。它接收可直接托管的 HTML、ZIP 或前端构建目录，将文件和入口配置保存为不可变版本。团队可以用同一版本先做预览，再发布到一个或多个正式目标；更换托管平台时也能直接复用原产物。
+
+| 使用场景 | 发布方式 |
+| --- | --- |
+| **静态专题、活动页和单页应用** | 上传 HTML 或构建产物，为项目选择静态路由或 SPA 路由。 |
+| **VitePress 和 VuePress 文档站** | 使用项目预设，让 GitHub Actions 构建并写入产物分支，平台同步版本后发布。 |
+| **多个项目共用一个发布域名** | 发布时自动分配项目路径，通过 `demo.example.com/<项目路径>/` 对外访问。路径可修改，并可保留旧路径跳转。 |
+| **静态前端连接云端 API** | 关联腾讯云 CloudBase 的公网 HTTPS API，分别保存和测试预览、正式环境的地址。 |
 
 ## 支持的托管平台
 
@@ -46,14 +57,23 @@
 - **GitHub** · 读取静态产物和 GitHub Actions 构建结果，支持同步与私有仓库存档。可读取 `gh-pages` 分支作为发布来源。
 - **腾讯云 CloudBase** · 关联外部后端，独立配置和验证预览、正式环境的 HTTPS API 地址。
 
-## 功能
+## 发布运营与团队管理
 
 | 能力 | 说明 |
 | --- | --- |
-| **版本与验证** | 接收 HTML、ZIP 和 SPA 构建产物。保留不可变版本，支持历史版本恢复、远程状态自动核对、HTTPS 验证和实时日志。 |
-| **域名与运维** | 提供「统一域名 + 项目路径」、账户用量与配额，以及工作空间项目和托管账户的导入导出。 |
-| **文档站发布** | 提供 VitePress、VuePress 预设，支持 GitHub Actions 构建成功后自动同步并发布。 |
-| **团队与自动化** | 工作空间权限、凭证加密、操作审计与五六零 SSO 微信扫码登录。管理台、REST API、CLI 和 MCP 共用发布能力。 |
+| **发布记录** | 按项目查看每次发布状态、远程部署 ID、访问地址和日志。多目标发布分别显示成功或失败的结果。 |
+| **账户用量与配额** | 按账户查看平台内已发布项目数、托管方返回的可见项目数，以及上限已知时的剩余名额。 |
+| **团队与审计** | 支持工作空间角色、操作审计和五六零 SSO 微信扫码登录。凭证和发布权限按工作空间管理。 |
+
+## 首次发布
+
+1. **连接托管账户。** 在「托管账户」选择服务商，保存凭证并测试连接。发布能力还取决于托管项目来源和凭证权限。
+2. **保存项目版本。** 新建项目，上传单个 HTML 或包含 `index.html` 的 ZIP。ZIP 包含多层目录时，选择实际发布根目录。平台校验文件并记录哈希，再保存静态产物和路由配置。
+3. **选择发布目标。** 选择托管账户和发布环境，再提交已保存的版本。一个版本可以部署到多个目标，每个目标都有独立的任务和发布记录。
+4. **核对发布结果。** 在发布详情查看实时日志、远程部署 ID 和 HTTPS 校验结果。网络中断导致远程结果不明确时，后台会自动查询服务商状态。
+5. **设置正式访问地址。** 可使用托管平台地址、已完成 DNS 和 HTTPS 验证的自定义域名，或平台生成的统一访问地址。使用路径前缀时，文档站和 SPA 的构建基路径需与访问地址一致。[统一发布地址配置](docs/OPERATIONS.md#统一发布地址)
+
+**回滚与迁移。** 发布异常时，可选择已保存的历史版本恢复。更换托管商时，先把原版本发布到新目标并验证 HTTPS，再切换域名。更换本平台服务器时，先导入加密的托管账户备份，再导入项目备份，以恢复账户对应关系、远程资源 ID 和访问地址。[工作空间迁移](docs/OPERATIONS.md#工作空间迁移)
 
 ## 技术架构
 
@@ -69,11 +89,31 @@ flowchart LR
     worker -->|记录状态与日志| db
 ```
 
-PostgreSQL 持久化版本元数据、任务状态和远程部署记录。静态产物放在本地卷或 S3 兼容存储（含 R2）。独立 Worker 通过 Provider 适配器发布并核验 HTTPS，统一访问地址从产物存储提供已发布版本。[总体架构](docs/ARCHITECTURE.md) · [Provider 能力矩阵](docs/PROVIDER_CAPABILITIES.md)
+| 模块 | 职责 |
+| --- | --- |
+| **Web · Next.js** | 提供项目、版本、托管账户和发布记录管理，订阅 SSE 实时日志。 |
+| **API · NestJS / PostgreSQL** | 处理认证、工作空间授权、版本元数据、托管凭证和发布调度。发布任务与待入队事件在同一事务内保存。 |
+| **发布 Worker · Redis / BullMQ** | 异步执行发布任务，通过各服务商适配器提交产物、核对远程结果并验证 HTTPS。进度和远程部署记录写回 PostgreSQL。 |
+| **产物存储 · 本地卷 / S3 兼容存储** | 保存原始上传、发布文件与文件清单，可接入 Cloudflare R2。统一发布地址从存储读取已验证的正式版本。 |
+
+**安全边界。** 项目、账户和任务按工作空间授权。服务商凭证采用 AES-256-GCM 加密，日志脱敏后持久化。上传内容按静态数据处理，VitePress、VuePress 等项目的构建在 GitHub Actions 等受控环境中完成。[总体架构](docs/ARCHITECTURE.md) · [数据库设计](docs/DATABASE_DESIGN.md)
+
+## 开发者接入
+
+管理台、REST API、CLI 和 MCP 复用同一套发布接口。自动化客户端使用通过控制台签发的工作空间令牌，按 Scope 授权。REST 发布请求支持幂等键，重复提交时可沿用原请求的键。
+
+| 接入方式 | 适用场景 |
+| --- | --- |
+| **REST API / OpenAPI** | 集成内部系统，上传产物、提交发布并查询任务结果。 |
+| **CLI / GitHub Actions** | 将本地或 CI 的 `dist` 目录直接提交发布，支持等待结果和 JSON 输出。 |
+| **MCP** | 在支持 MCP 的开发工具中查询项目、上传指定目录下的产物、发布或回滚版本。 |
+| **Webhook** | 订阅 `deployment.success`，通过带 HMAC 签名的事件联动业务系统。 |
+
+[接口、CLI 与 MCP 配置](docs/DEVELOPERS.md) · [GitHub Actions 发布样例](.github/workflows/publish-example.yml)
 
 ## 本地运行
 
-需要 **Node.js 24.14.0**、**pnpm 10.13.1**、**PostgreSQL 17** 和 **Redis 7.2+**。将 [`.env.example`](.env.example) 复制为 `.env`，填写数据库、Redis、首次管理员和应用密钥。`PUBLIC_ORIGIN` 与实际访问地址一致。
+需要 **Node.js 24.14.0**、**pnpm 10.13.1**、**PostgreSQL 17** 和 **Redis 7.2+**。将 [`.env.example`](.env.example) 复制为 `.env`，配置 `DATABASE_URL`、`REDIS_URL`、`BOOTSTRAP_EMAIL` 和 `BOOTSTRAP_PASSWORD`。`APP_KEY` 使用随机生成的 32 字节密钥并以 Base64 保存，`PUBLIC_ORIGIN` 与浏览器访问的地址一致。
 
 ```bash
 pnpm install --frozen-lockfile
@@ -81,12 +121,31 @@ pnpm db:generate
 pnpm db:deploy
 ```
 
-分别运行 `pnpm api`、`pnpm worker`、`pnpm web`，然后[打开本地管理台](http://localhost:3000)。连接托管账户、上传静态产物，即可发起发布。
+分别在三个终端运行 `pnpm api`、`pnpm worker`、`pnpm web`，然后[打开本地管理台](http://localhost:3000)。第一次发布可使用仓库中的[单文件 HTML 样例](examples/single-html/v1.html)。
+
+提交前可运行 `pnpm lint`、`pnpm typecheck`、`pnpm test` 和 `pnpm build`。需要真实 PostgreSQL、Redis 或第三方凭证的用例按[验收清单](docs/ACCEPTANCE.md)配置独立环境。
+
+## 生产部署
+
+支持 **Docker Compose** 和 **Debian 13 独立服务**两种部署方式。生产环境由 Nginx 提供 HTTPS 入口，Web 和 API 的本地端口保留在内网或回环地址。先配置部署环境的数据库密码、应用密钥、首次管理员和正式 `PUBLIC_ORIGIN`。
+
+```bash
+docker compose --env-file /etc/560deploy/compose.env config --quiet
+docker compose --env-file /etc/560deploy/compose.env up --build --detach --wait
+```
+
+上线验收覆盖服务健康、真实发布和域名访问。
+
+1. 确认数据库迁移完成，`/api/v1/system/health` 返回数据库、Redis 和 Worker 均可用。
+2. 通过正式 HTTPS 域名登录控制台，连接托管账户，发布一个测试版本并检查远程部署 ID、日志与 HTTPS 验证结果。
+3. 如需自定义域名或统一发布域名，验证 DNS、证书和站点资源加载。上线前确认 PostgreSQL、产物存储和应用密钥都有可恢复的备份。
+
+[生产部署、Nginx 与备份恢复手册](docs/OPERATIONS.md)
 
 ## 文档
 
-- [生产部署与运维](docs/OPERATIONS.md) · [开发者接入](docs/DEVELOPERS.md)
-- [验收记录](docs/ACCEPTANCE.md) · [静态样例](examples/README.md) · [第三方许可](docs/THIRD_PARTY_LICENSES.md)
+- [开发计划](docs/DEVELOPMENT_PLAN.md) · [验收记录](docs/ACCEPTANCE.md) · [静态样例](examples/README.md)
+- [总体架构](docs/ARCHITECTURE.md) · [托管平台能力矩阵](docs/PROVIDER_CAPABILITIES.md) · [第三方许可](docs/THIRD_PARTY_LICENSES.md)
 
 ---
 
