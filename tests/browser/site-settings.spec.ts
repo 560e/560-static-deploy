@@ -178,3 +178,73 @@ test('site logo and favicon can be previewed, uploaded independently and removed
   await logo.getByRole('button', { name: '移除 Logo' }).click();
   await expect(page.locator('.sidebar .brand-logo')).toHaveCount(0);
 });
+
+
+test('site appearance persists across sessions and a browser override can return to the default', async ({ page, browser, baseURL }) => {
+  let appearance: { accentColor: string; defaultMode: 'system' | 'light' | 'dark' } | undefined;
+  const user = { id: 'theme-admin', email: 'theme@deploy.test', globalAdmin: true };
+  const workspaces = [{ id: 'theme-workspace', name: '外观验收', role: 'ADMIN' }];
+  const read = () => ({ title: '主题验收', subtitle: '', copyrightText: '', appearance });
+  await page.route('**/api/v1/**', route => route.fulfill({ json: { items: [] } }));
+  await page.route('**/api/v1/auth/session', route => route.fulfill({ json: { user, workspaces } }));
+  await page.route('**' + settingsPath, route => route.fulfill({ json: read() }));
+  await page.route('**' + settingsPath + '/appearance', route => {
+    expect(route.request().method()).toBe('PUT');
+    appearance = route.request().postDataJSON();
+    return route.fulfill({ json: read() });
+  });
+  await page.goto('/settings');
+  const panel = page.getByRole('region', { name: '外观', exact: true });
+  const siteMode = panel.getByRole('group', { name: '站点默认显示模式' });
+  await siteMode.getByRole('button', { name: '夜晚', exact: true }).click();
+  await panel.getByLabel('主题颜色 HEX').fill('#ffffff');
+  await panel.getByRole('button', { name: '保存外观' }).click();
+  await expect(panel.getByRole('status')).toHaveText('站点外观已保存');
+  expect(appearance).toEqual({ accentColor: '#ffffff', defaultMode: 'dark' });
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await expect(page.locator('html')).toHaveCSS('--theme-color', '#ffffff');
+
+  await page.getByRole('button', { name: '切换显示主题' }).click();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+  await page.reload();
+  await expect(siteMode.getByRole('button', { name: '夜晚', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+  await panel.getByRole('button', { name: '使用站点默认' }).click();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+
+  const guest = await browser.newPage({ baseURL, colorScheme: 'light' });
+  try {
+    await guest.route('**' + settingsPath, route => route.fulfill({ json: read() }));
+    await guest.route('**/api/v1/auth/session', route => route.fulfill({ status: 401, json: {} }));
+    await guest.goto('/');
+    await expect(guest.getByRole('heading', { name: '登录工作台' })).toBeVisible();
+    await expect(guest.locator('html')).toHaveAttribute('data-theme', 'dark');
+    await expect(guest.locator('html')).toHaveCSS('--theme-color', '#ffffff');
+  } finally {
+    await guest.close();
+  }
+});
+
+test('appearance API validates writes and leaves branding independent', async ({ page, baseURL }) => {
+  test.skip(requiresServices, 'Requires isolated PostgreSQL and Redis');
+  const path = settingsPath + '/appearance';
+  const headers = { Origin: baseURL! };
+  const before = await (await page.request.get(settingsPath)).json();
+  const data = { defaultMode: 'dark', accentColor: '#BA245F' };
+  expect((await page.request.put(path, { headers, data })).status()).toBe(401);
+  expect((await page.request.post('/api/v1/auth/login', { headers, data: admin })).status()).toBe(201);
+  expect((await page.request.put(path, { data })).status()).toBe(403);
+  expect((await page.request.put(path, { headers, data: { ...data, accentColor: 'red' } })).status()).toBe(400);
+  expect((await page.request.put(path, { headers, data: { ...data, defaultMode: 'sepia' } })).status()).toBe(400);
+
+  try {
+    const updated = await page.request.put(path, { headers, data });
+    expect(updated.status()).toBe(200);
+    expect(await updated.json()).toEqual({ ...before, appearance: { ...data, accentColor: '#ba245f' } });
+    const { title, subtitle, copyrightText } = before;
+    expect((await page.request.put(settingsPath, { headers, data: { title, subtitle, copyrightText } })).status()).toBe(200);
+    expect((await (await page.request.get(settingsPath)).json()).appearance).toEqual({ ...data, accentColor: '#ba245f' });
+  } finally {
+    expect((await page.request.put(path, { headers, data: before.appearance })).status()).toBe(200);
+  }
+});

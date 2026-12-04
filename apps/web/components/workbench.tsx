@@ -9,8 +9,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 import { loginNamePattern } from "../../../packages/security/src/login-name";
-import { siteSettingsPath, type SiteSettings } from "../../../packages/site-settings";
+import { accentColorPattern, defaultSiteAppearance, displayModes, siteSettingsPath, type DisplayMode, type SiteSettings } from "../../../packages/site-settings";
 import { api, ApiError, errorText, useResource } from "../lib/api";
+import { themeInk } from "../lib/appearance";
 import type { Session } from "../lib/models";
 import { roleNames } from "../lib/models";
 import { Accounts, Developer, Settings, Team } from "./admin";
@@ -20,6 +21,7 @@ import { NewProject } from "./new-project";
 import { Dashboard, ProjectDetail, Projects } from "./projects";
 import { PlatformOperations } from "./platform-operations";
 import { ReleaseWizard } from "./release-wizard";
+import { SiteAppearancePanel } from "./site-appearance";
 import { SiteCopyright, SiteSettingsPanel } from "./site-settings";
 import { SsoAccountPanel, useSso } from "./sso";
 import { Brand, Empty, Field, Loading, Problem } from "./ui";
@@ -45,8 +47,6 @@ function currentPage(pathname: string, href: string) {
   return pathname === href || (href !== "/" && pathname.startsWith(href + "/"));
 }
 
-const themes = ["system", "light", "dark"] as const;
-type Theme = typeof themes[number];
 const siteSettingsKey = ["site-settings"] as const;
 const emptyFavicon = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNgYAAAAAMAASsJTYQAAAAASUVORK5CYII=";
 
@@ -113,11 +113,13 @@ export function Workbench({ initialSiteSettings }: { initialSiteSettings: SiteSe
   const pathname = usePathname();
   const siteSettings = useResource(siteSettingsKey, signal => api<SiteSettings>(siteSettingsPath, undefined, { signal }));
   const settings = siteSettings.data ?? initialSiteSettings;
+  const appearance = settings.appearance ?? defaultSiteAppearance;
   const [session, setSession] = useState<Session | null | undefined>(undefined);
   const [sessionError, setSessionError] = useState("");
   const [workspaceId, setWorkspaceId] = useState("");
   const [menuOpen, setMenuOpen] = useState(false);
-  const [theme, setTheme] = useState<Theme>("system");
+  const [browserMode, setBrowserMode] = useState<DisplayMode | null>(null);
+  const theme = browserMode ?? appearance.defaultMode;
   const [logoutError, setLogoutError] = useState("");
   const [logoutBusy, setLogoutBusy] = useState(false);
   const mobileMenuButton = useRef<HTMLButtonElement>(null);
@@ -157,8 +159,8 @@ export function Workbench({ initialSiteSettings }: { initialSiteSettings: SiteSe
   }, []);
 
   useEffect(() => {
-    const storedTheme = localStorage.getItem("560deploy-theme") as Theme | null;
-    if (storedTheme && themes.includes(storedTheme)) setTheme(storedTheme);
+    const storedTheme = localStorage.getItem("560deploy-theme") as DisplayMode | null;
+    if (storedTheme && displayModes.includes(storedTheme)) setBrowserMode(storedTheme);
     setWorkspaceId(localStorage.getItem("560deploy-workspace") ?? "");
     const controller = new AbortController();
     void refreshSession(controller.signal);
@@ -167,18 +169,34 @@ export function Workbench({ initialSiteSettings }: { initialSiteSettings: SiteSe
 
   useEffect(() => {
     const preferred = matchMedia("(prefers-color-scheme: dark)");
-    const apply = () => { document.documentElement.dataset.theme = theme === "dark" || (theme === "system" && preferred.matches) ? "dark" : "light"; };
+    const color = accentColorPattern.test(appearance.accentColor) ? appearance.accentColor : defaultSiteAppearance.accentColor;
+    const apply = () => {
+      const dark = theme === "dark" || (theme === "system" && preferred.matches);
+      const root = document.documentElement;
+      root.dataset.theme = dark ? "dark" : "light";
+      root.style.setProperty("--theme-color", color);
+      root.style.setProperty("--theme-ink", themeInk(color, dark));
+    };
     apply();
     preferred.addEventListener("change", apply);
     return () => preferred.removeEventListener("change", apply);
-  }, [theme]);
+  }, [theme, appearance.accentColor]);
 
   const workspace = session?.workspaces.find(value => value.id === workspaceId) ?? session?.workspaces[0];
   const parts = pathname.split("/").filter(Boolean);
   const newProject = parts[0] === "projects" && parts[1] === "new" && parts.length === 2;
   const title = newProject ? "新建项目" : parts[0] === "deployments" && parts[1] === "new" ? "新建发布" : navigation.flatMap(group => group.links).find(item => currentPage(pathname, item.href))?.label ?? "工作台";
 
-  function pickTheme(value: Theme) { setTheme(value); localStorage.setItem("560deploy-theme", value); }
+  function pickTheme(value: DisplayMode | null) {
+    setBrowserMode(value);
+    if (value === null) localStorage.removeItem("560deploy-theme");
+    else localStorage.setItem("560deploy-theme", value);
+  }
+
+  async function applySiteSettings(updated: Partial<SiteSettings>) {
+    await queryClient.cancelQueries({ queryKey: siteSettingsKey });
+    queryClient.setQueryData<SiteSettings>(siteSettingsKey, (current = initialSiteSettings) => ({ ...current, ...updated }));
+  }
 
   async function logout() {
     if (menuOpen) dismissNavigation();
@@ -198,15 +216,15 @@ export function Workbench({ initialSiteSettings }: { initialSiteSettings: SiteSe
   if (session === undefined) return <>{documentMetadata}<main className="loading-screen"><Brand large settings={settings} />{sessionError ? <Problem message={sessionError} retry={() => void refreshSession()} /> : <Loading label="正在连接工作台" />}</main></>;
   if (session === null) return <>{documentMetadata}<Login settings={settings} onSuccess={setSession} /></>;
   const siteSettingsPanel = session.user.globalAdmin && <SiteSettingsPanel settings={siteSettings.data} error={siteSettings.error} reload={siteSettings.reload}
-    onSaved={async updated => {
-      await queryClient.cancelQueries({ queryKey: siteSettingsKey });
-      queryClient.setQueryData<SiteSettings>(siteSettingsKey, (current = initialSiteSettings) => ({ ...current, ...updated }));
-    }} />;
+    onSaved={applySiteSettings} />;
+  const appearancePanel = <SiteAppearancePanel appearance={appearance} globalAdmin={session.user.globalAdmin}
+    browserMode={browserMode} onBrowserMode={pickTheme} onSaved={applySiteSettings} />;
   if (!workspace) return <>{documentMetadata}<main className="loading-screen">
     <Brand large settings={settings} />
     <Empty title="暂无可用工作空间" description="请联系管理员加入工作空间。" action={<button className="button secondary" onClick={() => void logout()} disabled={logoutBusy}>退出登录</button>} />
     <Problem message={logoutError} />
     <SsoAccountPanel />
+    {session.user.globalAdmin && appearancePanel}
     {siteSettingsPanel}
     <SiteCopyright className="login-footer" text={settings.copyrightText} />
   </main></>;
@@ -225,7 +243,8 @@ export function Workbench({ initialSiteSettings }: { initialSiteSettings: SiteSe
     case "accounts": screen = <Accounts workspace={workspace} />; break;
     case "team": screen = <Team workspace={workspace} />; break;
     case "developer": screen = <Developer workspace={workspace} />; break;
-    case "settings": screen = <Settings workspace={workspace} theme={theme} onTheme={pickTheme} siteSettings={siteSettingsPanel} globalAdmin={session.user.globalAdmin} />; break;
+    case "settings": screen = <Settings workspace={workspace} siteSettings={siteSettingsPanel} globalAdmin={session.user.globalAdmin}
+      appearance={appearancePanel} />; break;
     case "platform": screen = session.user.globalAdmin ? <PlatformOperations /> : <Empty title="需要平台管理员权限" />; break;
     default: screen = <Empty title="页面不存在" action={<Link className="button secondary" href="/">返回概览</Link>} />;
   }

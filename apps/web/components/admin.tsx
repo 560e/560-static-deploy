@@ -2,7 +2,7 @@
 
 import { AdminOperations } from "./admin-operations";
 
-import { Activity, BookOpen, CheckCircle2, Cloud, Code2, Copy, Eye, EyeOff, HardDrive, KeyRound, Monitor, Moon, Plus, Server, Settings2, ShieldCheck, Sun, Terminal, Trash2, UsersRound, Webhook, X } from "lucide-react";
+import { Activity, BookOpen, CheckCircle2, Cloud, Code2, Copy, Eye, EyeOff, HardDrive, KeyRound, Plus, Server, ShieldCheck, Terminal, Trash2, UsersRound, Webhook, X } from "lucide-react";
 import { type FormEvent, type ReactNode, useCallback, useState } from "react";
 import { api, errorText, items, useResource } from "../lib/api";
 import { canAdmin, formatBytes, formatDate, providerNames, roleNames, type Account, type ApiToken, type Member, type Provider, type ProviderId, type Stats, type Workspace } from "../lib/models";
@@ -498,24 +498,12 @@ export function Developer({ workspace }: { workspace: Workspace }) {
   </>;
 }
 
-type Theme = "system" | "light" | "dark";
-export function Settings({ workspace, theme, onTheme, siteSettings, globalAdmin }: {
-  workspace: Workspace; theme: Theme; onTheme(value: Theme): void; siteSettings?: ReactNode; globalAdmin: boolean;
+export function Settings({ workspace, appearance, siteSettings, globalAdmin }: {
+  workspace: Workspace; appearance: ReactNode; siteSettings?: ReactNode; globalAdmin: boolean;
 }) {
   const id = workspace.id;
   const load = useCallback((signal: AbortSignal) => api<Stats>("/system/stats", id, { signal }), [id]);
   const result = useResource(["settings", id], load);
-  const themes = [{ id: "system", label: "跟随系统", icon: Monitor }, { id: "light", label: "浅色", icon: Sun }, { id: "dark", label: "深色", icon: Moon }] as const;
-  const appearance = <section className="panel form-panel appearance-panel" aria-label="外观">
-    <SectionHead title="外观" action={<Settings2 size={20} aria-hidden="true" />} />
-    <div className="theme-options" role="group" aria-label="显示主题">
-      {themes.map(({ id, label, icon: Icon }) => (
-        <button className={"theme-option" + (theme === id ? " active" : "")} key={id} type="button" aria-pressed={theme === id} onClick={() => onTheme(id)}>
-          <span className="appearance-label"><Icon size={14} aria-hidden="true" />{label}</span>
-        </button>
-      ))}
-    </div>
-  </section>;
   return <>
     <Header title="系统设置" description="查看工作空间信息、资源用量并调整显示偏好。" />
     <nav className="panel settings-index" aria-label="设置分区">
@@ -529,11 +517,9 @@ export function Settings({ workspace, theme, onTheme, siteSettings, globalAdmin 
       </>}
     </nav>
     <div className="page-column settings-group" id="settings-site">
+      {appearance}
+      {globalAdmin && <PublishingDomainPanel workspace={workspace} />}
       {siteSettings}
-      {globalAdmin ? <div className="page-columns equal-columns panel-row">
-        {appearance}
-        <PublishingDomainPanel workspace={workspace} />
-      </div> : appearance}
     </div>
     <div className="page-column settings-group" id="settings-workspace">
       <SsoAccountPanel />

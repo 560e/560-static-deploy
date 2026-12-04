@@ -77,7 +77,7 @@ for (const width of [1440, 390]) {
     await expect(site.getByRole('group', { name: '站点标识' }).getByLabel('站点标题')).toHaveValue('静态发布');
     await expect(site.getByRole('group', { name: '站点图标' }).getByLabel('选择文件')).toBeVisible();
     await expectAligned(page.getByRole('region', { name: '外观' }),
-      page.getByRole('region', { name: '统一发布域名' }), width > 1000);
+      page.getByRole('region', { name: '统一发布域名' }), false);
     expect(await page.locator('main').evaluate(element => element.scrollWidth)).toBeLessThanOrEqual(width);
   });
 }

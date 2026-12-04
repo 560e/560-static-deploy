@@ -48,21 +48,19 @@ export function Dashboard({ workspace }: { workspace: Workspace }) {
     { name: "发布次数", value: stats?.deployments ?? recent?.length, link: "/deployments" }
   ];
   return <div className="page-column project-dashboard">
-    <section className="dashboard-command" aria-label="工作空间概况">
-      <div className={"dashboard-intro" + (featured && featuredProject ? " has-feature" : "")}>
-        <Header title="工作台概览" description={workspace.name} actions={writable && <Go href="/deployments/new" kind="primary">开始发布<ArrowRight size={16} /></Go>} />
-        {featured && featuredProject && <Link className="dashboard-feature" href={"/deployments/" + featured.id}>
-          <span className="dashboard-feature-top"><span>最近成功发布</span><ArrowUpRight size={16} aria-hidden="true" /></span>
-          <strong>{featuredProject}</strong>
-          <span className="dashboard-feature-meta"><ProviderLabel provider={featured.provider ?? featured.target?.provider} /><time dateTime={featured.createdAt}>{formatDate(featured.createdAt)}</time></span>
-        </Link>}
-      </div>
+    <Header title="工作台概览" description={workspace.name} actions={writable && <Go href="/deployments/new" kind="primary">开始发布<ArrowRight size={16} /></Go>} />
+    <section className={"dashboard-command" + (featured && featuredProject ? " has-feature" : "")} aria-label="工作空间概况">
       <ul className="panel dashboard-summary" aria-label="工作空间统计" role="list">
         {statCards.map(({ name, value, link }) => <li key={name}><Link href={link} className="dashboard-stat">
           <span><span className="stat-name">{name}</span><strong>{value?.toLocaleString("zh-CN") ?? "—"}</strong></span>
           <ChevronRight size={15} aria-hidden="true" />
         </Link></li>)}
       </ul>
+      {featured && featuredProject && <Link className="panel dashboard-feature" href={"/deployments/" + featured.id}>
+        <span className="dashboard-feature-top"><span>最近成功发布</span><ArrowUpRight size={16} aria-hidden="true" /></span>
+        <strong>{featuredProject}</strong>
+        <span className="dashboard-feature-meta"><ProviderLabel provider={featured.provider ?? featured.target?.provider} /><time dateTime={featured.createdAt}>{formatDate(featured.createdAt)}</time></span>
+      </Link>}
     </section>
     <Problem message={result.error ?? result.data?.failure} retry={result.reload} />
     <section className="panel dash-panel dashboard-recent"><SectionHead title="近期发布" action={<TextLink href="/deployments">查看发布记录</TextLink>} />

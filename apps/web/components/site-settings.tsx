@@ -58,13 +58,11 @@ function SiteSettingsForm({ settings, onSaved }: { settings: SiteSettings; onSav
   return <form className="stack" noValidate onSubmit={submit}>
     <fieldset className="field-group">
       <legend>站点标识</legend>
-      <div className="field-group-body">
-        <div className="form-columns">
-          <Field label="站点标题"><input required maxLength={siteSettingsLimits.title} aria-invalid={Boolean(errors.title)} {...register("title", {
+      <div className="field-group-body site-identity-fields">
+        <Field label="站点标题"><input required maxLength={siteSettingsLimits.title} aria-invalid={Boolean(errors.title)} {...register("title", {
             validate: value => Boolean(value.trim()) || "请输入站点标题。",
           })} /></Field>
-          <Field label="站点副标题"><input maxLength={siteSettingsLimits.subtitle} {...register("subtitle")} /></Field>
-        </div>
+        <Field label="站点副标题"><input maxLength={siteSettingsLimits.subtitle} {...register("subtitle")} /></Field>
         <Field label="附加版权信息" help={"固定署名为「" + copyrightOwner + "」。"}><input maxLength={siteSettingsLimits.copyrightText} {...register("copyrightText")} /></Field>
       </div>
     </fieldset>

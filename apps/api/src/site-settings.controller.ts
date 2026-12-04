@@ -6,11 +6,12 @@ import { Prisma } from '@560/database';
 import type { Request, Response } from 'express';
 import { imageSize } from 'image-size';
 import { z } from 'zod';
-import { defaultSiteSettings, siteAssetMaxBytes, siteSettingsLimits, siteSettingsPath, type SiteAssetKind, type SiteSettings } from '../../../packages/site-settings.ts';
+import { accentColorPattern, defaultSiteAppearance, defaultSiteSettings, displayModes, siteAssetMaxBytes, siteSettingsLimits, siteSettingsPath, type SiteAssetKind, type SiteSettings } from '../../../packages/site-settings.ts';
 import { ApiError, missing, parse } from './common.ts';
 import { APP, ApiContext } from './context.ts';
 
 const key = 'site-branding';
+const appearanceKey = 'site-appearance';
 const assetKind = z.enum(['logo', 'icon']);
 const assetKey = (kind: SiteAssetKind) => key + ':' + kind;
 const revision = z.string().regex(/^[a-f0-9]{64}$/);
@@ -25,9 +26,18 @@ const siteSettings = z.strictObject({
   subtitle: singleLine.max(siteSettingsLimits.subtitle),
   copyrightText: singleLine.max(siteSettingsLimits.copyrightText),
 });
+const appearanceSettings = z.strictObject({
+  defaultMode: z.enum(displayModes),
+  accentColor: z.string().regex(accentColorPattern).toLowerCase(),
+});
 type OpenApiSchema = NonNullable<NonNullable<OpenAPIObject['components']>['schemas']>[string];
 const schema = z.toJSONSchema(siteSettings, { target: 'openapi-3.0', io: 'input' }) as unknown as OpenApiSchema;
-const outputSchema = z.toJSONSchema(siteSettings.extend({ logoUrl: z.string().optional(), iconUrl: z.string().optional() }),
+const appearanceSchema = z.toJSONSchema(appearanceSettings, { target: 'openapi-3.0', io: 'input' }) as unknown as OpenApiSchema;
+const outputSchema = z.toJSONSchema(siteSettings.extend({
+  appearance: appearanceSettings,
+  logoUrl: z.string().optional(),
+  iconUrl: z.string().optional(),
+}),
   { target: 'openapi-3.0' }) as unknown as OpenApiSchema;
 
 function completePng(bytes: Buffer) {
@@ -114,12 +124,16 @@ export class SiteSettingsController {
   @ApiOperation({ summary: '读取站点品牌设置' })
   @ApiOkResponse({ schema: outputSchema })
   async read(): Promise<SiteSettings> {
-    const [setting, assets] = await Promise.all([
+    const [setting, appearance, assets] = await Promise.all([
       this.ctx.db.systemSetting.findUnique({ where: { key }, select: { value: true } }),
+      this.ctx.db.systemSetting.findUnique({ where: { key: appearanceKey }, select: { value: true } }),
       this.ctx.db.$queryRaw<{ key: string; revision: string }[]>(Prisma.sql`
         SELECT key, value->>'revision' AS revision FROM system_settings WHERE key IN (${assetKey('logo')}, ${assetKey('icon')})`),
     ]);
-    const value: SiteSettings = { ...(siteSettings.safeParse(setting?.value).data ?? defaultSiteSettings) };
+    const value: SiteSettings = {
+      ...(siteSettings.safeParse(setting?.value).data ?? defaultSiteSettings),
+      appearance: appearanceSettings.safeParse(appearance?.value).data ?? defaultSiteAppearance,
+    };
     for (const asset of assets) {
       if (!revision.safeParse(asset.revision).success) continue;
       const kind = asset.key === assetKey('logo') ? 'logo' : 'icon';
@@ -141,6 +155,26 @@ export class SiteSettingsController {
       await tx.auditLog.create({
         data: { userId: actor.user.id, action: 'system.site-settings.update', resourceId: key, requestId: request.res?.getHeader('x-request-id')?.toString() },
       });
+    });
+    return this.read();
+  }
+
+  @Put('appearance')
+  @ApiOperation({ summary: '保存站点默认外观', description: '需要同源请求和平台管理员的会话 Cookie。' })
+  @ApiCookieAuth()
+  @ApiBody({ schema: appearanceSchema })
+  @ApiOkResponse({ schema: outputSchema })
+  async updateAppearance(@Req() request: Request, @Body() body: unknown) {
+    const actor = await this.admin(request);
+    const value = parse(appearanceSettings, body);
+    await this.ctx.db.$transaction(async tx => {
+      await tx.systemSetting.upsert({
+        where: { key: appearanceKey }, create: { key: appearanceKey, value }, update: { value },
+      });
+      await tx.auditLog.create({ data: {
+        userId: actor.user.id, action: 'system.site-appearance.update', resourceId: appearanceKey,
+        requestId: request.res?.getHeader('x-request-id')?.toString(),
+      } });
     });
     return this.read();
   }
