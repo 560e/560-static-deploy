@@ -9,6 +9,57 @@ async function login(page: Page, globalAdmin = false) {
   } }));
 }
 
+test('platform administrators can create and switch to a workspace without reloading', async ({ page }) => {
+  await login(page, true);
+  await page.route('**/api/v1/platform/users?*', route => route.fulfill({ json: { items: [], nextCursor: null } }));
+  await page.route('**/api/v1/platform/tasks', route => route.fulfill({ json: { counts: [], recent: [] } }));
+  await page.route('**/api/v1/system/stats', route => route.fulfill({ json: {} }));
+  await page.route('**/api/v1/{projects,deployments,provider-accounts}', route => route.fulfill({ json: { items: [] } }));
+  const created = { id: 'product-workspace', name: '产品设计', slug: 'product-design' };
+  let attempts = 0;
+  await page.route('**/api/v1/auth/session', route => route.fulfill({ json: {
+    user: { id: 'operations-user', email: 'operations@deploy.test', globalAdmin: true },
+    workspaces: [{ id: 'operations-workspace', name: '操作验收空间', role: 'ADMIN' },
+      ...(attempts > 1 ? [{ id: created.id, name: created.name, role: 'ADMIN' }] : [])],
+  } }));
+  await page.route('**/api/v1/workspaces', route => {
+    expect(route.request().method()).toBe('POST');
+    expect(route.request().postDataJSON()).toEqual({ name: created.name, slug: created.slug });
+    attempts++;
+    return attempts === 1
+      ? route.fulfill({ status: 409, json: { code: 'CONFLICT', message: '资源与现有记录冲突' } })
+      : route.fulfill({ status: 201, json: created });
+  });
+
+  await page.goto('/platform');
+  const panel = page.getByRole('region', { name: '工作空间管理' });
+  await panel.getByRole('button', { name: '新建工作空间' }).click();
+  await panel.getByLabel('工作空间名称').fill(created.name);
+  await panel.getByLabel('工作空间标识').fill(created.slug);
+  await panel.getByRole('button', { name: '创建工作空间', exact: true }).click();
+  await expect(panel.getByRole('alert')).toContainText('工作空间标识已被使用');
+  await expect(panel.getByLabel('工作空间名称')).toHaveValue(created.name);
+  await panel.getByRole('button', { name: '创建工作空间', exact: true }).click();
+  await expect(panel.getByRole('status')).toContainText(created.name);
+  const picker = page.getByRole('combobox', { name: '切换工作空间' });
+  await expect(picker.getByRole('option', { name: created.name })).toHaveCount(1);
+  await expect(picker).toHaveValue('operations-workspace');
+
+  const request = page.waitForRequest(request => new URL(request.url()).pathname === '/api/v1/projects'
+    && request.headers()['x-workspace-id'] === created.id, { timeout: 8000 });
+  await panel.getByRole('button', { name: '切换到 ' + created.name }).click();
+  await request;
+  await expect(page.getByRole('heading', { name: '工作台概览' })).toBeVisible();
+  await expect(picker).toHaveValue(created.id);
+});
+
+test('workspace administrators cannot see platform workspace creation', async ({ page }) => {
+  await login(page);
+  await page.goto('/platform');
+  await expect(page.getByText('需要平台管理员权限')).toBeVisible();
+  await expect(page.getByRole('button', { name: '新建工作空间' })).toHaveCount(0);
+});
+
 for (const width of [1440, 390]) {
   test(`platform task details do not overlap at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 860 });

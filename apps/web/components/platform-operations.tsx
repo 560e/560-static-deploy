@@ -4,6 +4,7 @@ import { Activity, RefreshCw, Search, UsersRound } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { api, errorText, useResource } from "../lib/api";
 import { formatDate, providerNames, statusNames, type ProviderId } from "../lib/models";
+import { WorkspaceManagement, type WorkspaceManagementProps } from "./workspace-management";
 import { Empty, Field, Header, Loading, Problem, ProviderMark, SectionHead, Status } from "./ui";
 
 type User = { id: string; name: string; email: string; active: boolean; globalAdmin: boolean; _count: { memberships: number } };
@@ -14,7 +15,7 @@ type Tasks = {
     project: { name: string; workspace: { name: string } } }[];
 };
 
-export function PlatformOperations() {
+export function PlatformOperations(workspaceManagement: WorkspaceManagementProps) {
   const [search, setSearch] = useState("");
   const [cursor, setCursor] = useState("");
   const [selected, setSelected] = useState<User>();
@@ -68,7 +69,8 @@ export function PlatformOperations() {
   }
 
   return <>
-    <Header title="平台管理" description="监控跨工作空间的发布任务和用户访问权限。" />
+    <Header title="平台管理" description="管理工作空间，查看发布任务和用户访问权限。" />
+    <WorkspaceManagement {...workspaceManagement} />
     {tasks.data && <section className="stack" aria-label="全部任务统计">
       <SectionHead title="全部任务统计" />
       <dl className="platform-counter-grid">

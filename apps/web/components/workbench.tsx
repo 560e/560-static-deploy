@@ -12,7 +12,7 @@ import { loginNamePattern } from "../../../packages/security/src/login-name";
 import { accentColorPattern, defaultSiteAppearance, displayModes, siteSettingsPath, type DisplayMode, type SiteSettings } from "../../../packages/site-settings";
 import { api, ApiError, errorText, useResource } from "../lib/api";
 import { themeInk } from "../lib/appearance";
-import type { Session } from "../lib/models";
+import type { Session, Workspace } from "../lib/models";
 import { roleNames } from "../lib/models";
 import { Accounts, Developer, Settings, Team } from "./admin";
 import { Button } from "./button";
@@ -25,6 +25,7 @@ import { SiteAppearancePanel } from "./site-appearance";
 import { SiteCopyright, SiteSettingsPanel } from "./site-settings";
 import { SsoAccountPanel, useSso } from "./sso";
 import { Brand, Empty, Field, Loading, Problem } from "./ui";
+import { WorkspaceManagement } from "./workspace-management";
 
 const navigation = [
   { heading: "工作空间", links: [
@@ -193,6 +194,19 @@ export function Workbench({ initialSiteSettings }: { initialSiteSettings: SiteSe
     else localStorage.setItem("560deploy-theme", value);
   }
 
+  function selectWorkspace(value: string) {
+    localStorage.setItem("560deploy-workspace", value);
+    setWorkspaceId(value);
+    setMenuOpen(false);
+    router.push("/");
+  }
+
+  function addWorkspace(created: Workspace) {
+    setSession(current => current && current.user.id === session?.user.id && !current.workspaces.some(item => item.id === created.id)
+      ? { ...current, workspaces: [...current.workspaces, created] }
+      : current);
+  }
+
   async function applySiteSettings(updated: Partial<SiteSettings>) {
     await queryClient.cancelQueries({ queryKey: siteSettingsKey });
     queryClient.setQueryData<SiteSettings>(siteSettingsKey, (current = initialSiteSettings) => ({ ...current, ...updated }));
@@ -219,11 +233,18 @@ export function Workbench({ initialSiteSettings }: { initialSiteSettings: SiteSe
     onSaved={applySiteSettings} />;
   const appearancePanel = <SiteAppearancePanel appearance={appearance} globalAdmin={session.user.globalAdmin}
     browserMode={browserMode} onBrowserMode={pickTheme} onSaved={applySiteSettings} />;
+  const workspaceManagement = {
+    workspaces: session.workspaces,
+    activeWorkspaceId: workspace?.id,
+    onCreated: addWorkspace,
+    onSwitch: selectWorkspace,
+  };
   if (!workspace) return <>{documentMetadata}<main className="loading-screen">
     <Brand large settings={settings} />
-    <Empty title="暂无可用工作空间" description="请联系管理员加入工作空间。" action={<button className="button secondary" onClick={() => void logout()} disabled={logoutBusy}>退出登录</button>} />
+    <Empty title="暂无可用工作空间" description={session.user.globalAdmin ? undefined : "请联系管理员加入工作空间。"} action={<button className="button secondary" onClick={() => void logout()} disabled={logoutBusy}>退出登录</button>} />
     <Problem message={logoutError} />
     <SsoAccountPanel />
+    {session.user.globalAdmin && <WorkspaceManagement {...workspaceManagement} />}
     {session.user.globalAdmin && appearancePanel}
     {siteSettingsPanel}
     <SiteCopyright className="login-footer" text={settings.copyrightText} />
@@ -245,7 +266,7 @@ export function Workbench({ initialSiteSettings }: { initialSiteSettings: SiteSe
     case "developer": screen = <Developer workspace={workspace} />; break;
     case "settings": screen = <Settings workspace={workspace} siteSettings={siteSettingsPanel} globalAdmin={session.user.globalAdmin}
       appearance={appearancePanel} />; break;
-    case "platform": screen = session.user.globalAdmin ? <PlatformOperations /> : <Empty title="需要平台管理员权限" />; break;
+    case "platform": screen = session.user.globalAdmin ? <PlatformOperations {...workspaceManagement} /> : <Empty title="需要平台管理员权限" />; break;
     default: screen = <Empty title="页面不存在" action={<Link className="button secondary" href="/">返回概览</Link>} />;
   }
 
@@ -256,13 +277,7 @@ export function Workbench({ initialSiteSettings }: { initialSiteSettings: SiteSe
       <Link href="/" className="brand-link" onClick={() => setMenuOpen(false)}><Brand settings={settings} /></Link>
       <button ref={mobileDismissButton} className="icon-button mobile-dismiss" aria-label="关闭导航" onClick={dismissNavigation}><X size={19} /></button>
       {session.workspaces.length > 1 && <label className="workspace-picker"><span className="workspace-icon">{workspace.name.slice(0, 1).toUpperCase()}</span><span><small>当前工作空间</small><strong>{workspace.name}</strong></span><ChevronDown size={16} />
-        <select aria-label="切换工作空间" value={workspace.id} onChange={event => {
-          const value = event.target.value;
-          localStorage.setItem("560deploy-workspace", value);
-          setWorkspaceId(value);
-          setMenuOpen(false);
-          router.push("/");
-        }}>
+        <select aria-label="切换工作空间" value={workspace.id} onChange={event => selectWorkspace(event.target.value)}>
           {session.workspaces.map(value => <option key={value.id} value={value.id}>{value.name}</option>)}
         </select>
       </label>}
