@@ -1,4 +1,5 @@
 import { cookies } from "next/headers";
+import { cache } from "react";
 import { accentColorPattern, defaultSiteAppearance, defaultSiteSettings, displayModes, siteSettingsPath, type SiteAppearance, type SiteSettings } from "../../../packages/site-settings";
 import { themeInk } from "./appearance";
 import type { Session } from "./models";
@@ -13,7 +14,7 @@ function readApi(path: string, headers?: HeadersInit) {
   });
 }
 
-export async function readSiteSettings(): Promise<SiteSettings> {
+export const readSiteSettings = cache(async (): Promise<SiteSettings> => {
   try {
     const response = await readApi(siteSettingsPath);
     if (response.ok) return await response.json() as SiteSettings;
@@ -21,7 +22,7 @@ export async function readSiteSettings(): Promise<SiteSettings> {
     // The console keeps its default branding while the API is unavailable.
   }
   return defaultSiteSettings;
-}
+});
 
 export async function readSession() {
   const jar = await cookies();

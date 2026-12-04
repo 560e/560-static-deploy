@@ -1,15 +1,64 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 
-async function stubWorkspace(page: Page) {
+async function stubWorkspace(page: Page, { globalAdmin = true, role = 'ADMIN' } = {}) {
   await page.route('**/api/v1/**', route => route.fulfill({ json: { items: [] } }));
   await page.route('**/api/v1/auth/session', route => route.fulfill({ json: {
-    user: { id: 'layout-admin', email: 'layout-admin@deploy.test', globalAdmin: true },
-    workspaces: [{ id: 'layout-workspace', name: '布局验收', role: 'ADMIN' }],
+    user: { id: 'layout-admin', email: 'layout-admin@deploy.test', globalAdmin },
+    workspaces: [{ id: 'layout-workspace', name: '布局验收', role }],
   } }));
   await page.route('**/api/v1/system/site-settings', route => route.fulfill({ json: {
     title: '静态发布', subtitle: '', copyrightText: '',
   } }));
 }
+
+test('settings links show only the selected page and preserve browser history', async ({ page }) => {
+  await stubWorkspace(page);
+  const auditRequests: string[] = [];
+  const scriptErrors: string[] = [];
+  page.on('console', message => {
+    if (message.type() === 'error' && message.text().includes('script tag while rendering')) scriptErrors.push(message.text());
+  });
+  page.on('request', request => {
+    if (new URL(request.url()).pathname.endsWith('/api/v1/audit-logs')) auditRequests.push(request.url());
+  });
+  await page.goto('/settings');
+  const navigation = page.getByRole('navigation', { name: '设置分区' });
+  await expect(navigation.getByRole('link', { name: '账户与工作空间' })).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByRole('region', { name: '工作空间', exact: true })).toBeVisible();
+  await expect(page.getByRole('region', { name: '外观', exact: true })).toHaveCount(0);
+  expect(auditRequests).toHaveLength(0);
+
+  await navigation.getByRole('link', { name: '外观', exact: true }).click();
+  await expect(page).toHaveURL(/\/settings\/appearance$/);
+  await expect(page.getByRole('region', { name: '外观', exact: true })).toBeVisible();
+  await expect(page.getByRole('region', { name: '工作空间', exact: true })).toHaveCount(0);
+  expect(auditRequests).toHaveLength(0);
+  await navigation.getByRole('link', { name: '操作日志', exact: true }).click();
+  await expect(page).toHaveURL(/\/settings\/audit$/);
+  await expect(page.getByRole('region', { name: '近期操作日志' })).toBeVisible();
+  await expect.poll(() => auditRequests.length).toBeGreaterThan(0);
+  await page.reload();
+  await expect(navigation.getByRole('link', { name: '操作日志' })).toHaveAttribute('aria-current', 'page');
+  await page.goBack();
+  await expect(navigation.getByRole('link', { name: '外观', exact: true })).toHaveAttribute('aria-current', 'page');
+
+  await page.goto('/settings#settings-reports');
+  await expect(page).toHaveURL(/\/settings\/reports$/);
+  await expect(page.getByRole('region', { name: '项目举报' })).toBeVisible();
+  expect(scriptErrors).toEqual([]);
+});
+
+test('regular members cannot open administrator settings by URL', async ({ page }) => {
+  await stubWorkspace(page, { globalAdmin: false, role: 'MEMBER' });
+  await page.goto('/settings/quota');
+  const navigation = page.getByRole('navigation', { name: '设置分区' });
+  await expect(navigation.getByRole('link')).toHaveCount(2);
+  await expect(page.getByRole('heading', { name: '此设置不可用' })).toBeVisible();
+  await expect(page.getByRole('region', { name: '托管账户配额' })).toHaveCount(0);
+  await navigation.getByRole('link', { name: '外观', exact: true }).click();
+  await expect(page.getByRole('region', { name: '外观' })).toBeVisible();
+  await expect(page.getByRole('group', { name: '站点默认显示模式' })).toHaveCount(0);
+});
 
 async function expectAligned(primary: Locator, secondary: Locator, wide: boolean) {
   await expect(primary).toBeVisible();
@@ -72,12 +121,13 @@ for (const width of [1440, 390]) {
     await expectAligned(tokens, guide, width > 1000);
     if (width <= 1000) await expectAligned(webhooks, guide, false);
 
-    await page.goto('/settings');
+    await page.goto('/settings/site');
     const site = page.getByRole('region', { name: '站点设置' });
     await expect(site.getByRole('group', { name: '站点标识' }).getByLabel('站点标题')).toHaveValue('静态发布');
     await expect(site.getByRole('group', { name: '站点图标' }).getByLabel('选择文件')).toBeVisible();
-    await expectAligned(page.getByRole('region', { name: '外观' }),
-      page.getByRole('region', { name: '统一发布域名' }), false);
+    await expectAligned(site, page.getByRole('region', { name: '统一发布域名' }), false);
+    const settingsNav = page.getByRole('navigation', { name: '设置分区' });
+    await expectAligned(settingsNav, site, width > 1100);
     expect(await page.locator('main').evaluate(element => element.scrollWidth)).toBeLessThanOrEqual(width);
   });
 }
@@ -94,22 +144,38 @@ for (const width of [1440, 390]) {
       { id: 'quota-account', name: '账目验收账户', provider: 'cloudflare-workers' },
     ] } }));
 
-    await page.goto('/settings');
-    const panels = ['服务状态', '托管账户配额', '项目举报', '近期操作日志'].map(name =>
-      page.getByRole('region', { name, exact: true }));
-    const edges = [];
-    for (const panel of panels) {
+    await page.goto('/settings/service-status');
+    const navigation = page.getByRole('navigation', { name: '设置分区' });
+    let first;
+    for (const [link, region] of [
+      ['服务状态', '服务状态'], ['托管账户配额', '托管账户配额'], ['项目举报', '项目举报'], ['操作日志', '近期操作日志'],
+    ]) {
+      await navigation.getByRole('link', { name: link, exact: true }).click();
+      const panel = page.getByRole('region', { name: region, exact: true });
       await expect(panel).toBeVisible();
-      edges.push((await panel.boundingBox())!);
-    }
-    for (const [index, box] of edges.entries()) {
-      expect(box.x).toBe(edges[0].x);
-      expect(box.width).toBe(edges[0].width);
-      if (index > 0) expect(box.y).toBeGreaterThanOrEqual(edges[index - 1].y + edges[index - 1].height);
+      const box = (await panel.boundingBox())!;
+      first ??= box;
+      expect(box.x).toBe(first.x);
+      expect(box.y).toBe(first.y);
+      expect(box.width).toBe(first.width);
     }
 
+    const audit = page.getByRole('region', { name: '近期操作日志' });
+    const row = audit.getByRole('row').filter({ hasText: 'project.settings.updated' });
+    await expect(row).toBeVisible();
+    const cells = await row.getByRole('cell').all();
+    expect(cells).toHaveLength(3);
+    if (width > 620) {
+      const [action, time, request] = await Promise.all(cells.map(cell => cell.boundingBox()));
+      expect(action!.y).toBe(time!.y);
+      expect(time!.y).toBe(request!.y);
+      expect((await row.boundingBox())!.height).toBeLessThanOrEqual(38);
+    }
+
+    await navigation.getByRole('link', { name: '账户与工作空间' }).click();
     const workspacePanel = page.getByRole('region', { name: '工作空间', exact: true });
     const usagePanel = page.getByRole('region', { name: '资源用量', exact: true });
+    await expect(usagePanel.getByText('发布成功率')).toBeVisible();
     const [workspace, usage] = await Promise.all([workspacePanel.boundingBox(), usagePanel.boundingBox()]);
     if (width > 1000) {
       expect(workspace!.width).toBe(usage!.width);
@@ -127,24 +193,16 @@ for (const width of [1440, 390]) {
       }
     }
 
-    const row = panels[3].getByRole('row').filter({ hasText: 'project.settings.updated' });
-    const cells = await row.getByRole('cell').all();
-    expect(cells).toHaveLength(3);
-    if (width > 620) {
-      const [action, time, request] = await Promise.all(cells.map(cell => cell.boundingBox()));
-      expect(action!.y).toBe(time!.y);
-      expect(time!.y).toBe(request!.y);
-      expect((await row.boundingBox())!.height).toBeLessThanOrEqual(38);
-    }
-
-    const accountPicker = panels[1].locator('select[name=accountId]');
-    const metricPicker = panels[1].locator('select[name=metric]');
+    await navigation.getByRole('link', { name: '托管账户配额' }).click();
+    const quota = page.getByRole('region', { name: '托管账户配额' });
+    const accountPicker = quota.locator('select[name=accountId]');
+    const metricPicker = quota.locator('select[name=metric]');
     await accountPicker.selectOption('quota-account', { timeout: 5000 });
     await expect(metricPicker).toBeVisible();
     const account = (await accountPicker.boundingBox())!;
     const metric = (await metricPicker.boundingBox())!;
-    const used = (await panels[1].locator('input[name=used]').boundingBox())!;
-    const observed = (await panels[1].locator('input[name=observedAt]').boundingBox())!;
+    const used = (await quota.locator('input[name=used]').boundingBox())!;
+    const observed = (await quota.locator('input[name=observedAt]').boundingBox())!;
     if (width > 620) {
       expect(account.y).toBe(metric.y);
       expect(used.y).toBe(observed.y);
@@ -164,7 +222,7 @@ for (const width of [1440, 1024, 390, 320]) {
     await page.route('**/api/v1/system/publishing-domain', route => route.fulfill({ json: {
       hostname: 'demo.560e.com', baseUrl: 'https://demo.560e.com/',
     } }));
-    await page.goto('/settings');
+    await page.goto('/settings/site');
 
     const title = page.getByLabel('站点标题', { exact: true });
     const domain = page.getByRole('region', { name: '统一发布域名' });

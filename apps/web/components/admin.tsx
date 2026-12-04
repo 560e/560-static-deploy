@@ -1,15 +1,11 @@
 "use client";
 
-import { AdminOperations } from "./admin-operations";
-
-import { Activity, BookOpen, CheckCircle2, Cloud, Code2, Copy, Eye, EyeOff, HardDrive, KeyRound, Plus, Server, ShieldCheck, Terminal, Trash2, UsersRound, Webhook, X } from "lucide-react";
-import { type FormEvent, type ReactNode, useCallback, useState } from "react";
+import { BookOpen, CheckCircle2, Cloud, Code2, Copy, Eye, EyeOff, KeyRound, Plus, Terminal, Trash2, UsersRound, Webhook, X } from "lucide-react";
+import { type FormEvent, useCallback, useState } from "react";
 import { api, errorText, items, useResource } from "../lib/api";
-import { canAdmin, formatBytes, formatDate, providerNames, roleNames, type Account, type ApiToken, type Member, type Provider, type ProviderId, type Stats, type Workspace } from "../lib/models";
-import { SsoAccountPanel } from "./sso";
+import { canAdmin, formatDate, providerNames, roleNames, type Account, type ApiToken, type Member, type Provider, type ProviderId, type Workspace } from "../lib/models";
 import { Empty, Field, Header, Loading, Problem, ProviderMark, SectionHead, Status } from "./ui";
 import { WorkspaceBackup } from "./workspace-backup";
-import { PublishingDomainPanel } from "./publishing-links";
 
 function accountIdField(provider: ProviderId) {
   return provider === "vercel" ? {
@@ -495,54 +491,5 @@ export function Developer({ workspace }: { workspace: Workspace }) {
         </div>
       </section>
     </div>
-  </>;
-}
-
-export function Settings({ workspace, appearance, siteSettings, globalAdmin }: {
-  workspace: Workspace; appearance: ReactNode; siteSettings?: ReactNode; globalAdmin: boolean;
-}) {
-  const id = workspace.id;
-  const load = useCallback((signal: AbortSignal) => api<Stats>("/system/stats", id, { signal }), [id]);
-  const result = useResource(["settings", id], load);
-  return <>
-    <Header title="系统设置" description="查看工作空间信息、资源用量并调整显示偏好。" />
-    <nav className="panel settings-index" aria-label="设置分区">
-      <a href="#settings-site">{globalAdmin ? "站点与域名" : "显示设置"}</a>
-      <a href="#settings-workspace">账户与工作空间</a>
-      {canAdmin(workspace) && <>
-        <a href="#settings-service-status">服务状态</a>
-        <a href="#settings-quota">托管账户配额</a>
-        <a href="#settings-reports">项目举报</a>
-        <a href="#settings-audit">操作日志</a>
-      </>}
-    </nav>
-    <div className="page-column settings-group" id="settings-site">
-      {appearance}
-      {globalAdmin && <PublishingDomainPanel workspace={workspace} />}
-      {siteSettings}
-    </div>
-    <div className="page-column settings-group" id="settings-workspace">
-      <SsoAccountPanel />
-      <div className="page-columns equal-columns panel-row">
-        <section className="panel form-panel" aria-label="工作空间">
-          <SectionHead title="工作空间" action={<ShieldCheck size={20} aria-hidden="true" />} />
-          <dl className="admin-facts">
-            <div><dt>工作空间名称</dt><dd>{workspace.name}</dd></div>
-            <div><dt>当前角色</dt><dd>{roleNames[workspace.role] ?? workspace.role}</dd></div>
-            <div><dt>工作空间 ID</dt><dd><code>{workspace.id}</code></dd></div>
-          </dl>
-        </section>
-        <section className="panel form-panel" aria-label="资源用量">
-          <SectionHead title="资源用量" />
-          <Problem message={result.error} retry={result.reload} />
-          {result.loading && !result.data ? <Loading /> : result.data && <dl className="admin-facts">
-            <div><dt><HardDrive size={16} aria-hidden="true" />产物存储</dt><dd>{formatBytes(result.data.storageBytes)}</dd></div>
-            <div><dt><Server size={16} aria-hidden="true" />可用托管平台</dt><dd>{result.data.providers ?? "—"}</dd></div>
-            <div><dt><Activity size={16} aria-hidden="true" />发布成功率</dt><dd>{result.data.successRate != null ? new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 1 }).format(result.data.successRate) + "%" : "—"}</dd></div>
-          </dl>}
-        </section>
-      </div>
-    </div>
-    <AdminOperations key={workspace.id} workspace={workspace} />
   </>;
 }

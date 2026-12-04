@@ -14,13 +14,14 @@ import { api, ApiError, errorText, useResource } from "../lib/api";
 import { themeInk } from "../lib/appearance";
 import type { Session, Workspace } from "../lib/models";
 import { roleNames } from "../lib/models";
-import { Accounts, Developer, Settings, Team } from "./admin";
+import { Accounts, Developer, Team } from "./admin";
 import { Button } from "./button";
 import { BatchDetail, Deployments, ReleaseDetail } from "./deployments";
 import { NewProject } from "./new-project";
 import { Dashboard, ProjectDetail, Projects } from "./projects";
 import { PlatformOperations } from "./platform-operations";
 import { ReleaseWizard } from "./release-wizard";
+import { Settings } from "./settings";
 import { SiteAppearancePanel } from "./site-appearance";
 import { SiteCopyright, SiteSettingsPanel } from "./site-settings";
 import { SsoAccountPanel, useSso } from "./sso";
@@ -287,7 +288,7 @@ export function Workbench({ initialSiteSettings, initialSession, initialWorkspac
     case "accounts": screen = <Accounts workspace={workspace} />; break;
     case "team": screen = <Team workspace={workspace} />; break;
     case "developer": screen = <Developer workspace={workspace} />; break;
-    case "settings": screen = <Settings workspace={workspace} siteSettings={siteSettingsPanel} globalAdmin={session.user.globalAdmin}
+    case "settings": screen = <Settings pathname={pathname} workspace={workspace} siteSettings={siteSettingsPanel} globalAdmin={session.user.globalAdmin}
       appearance={appearancePanel} />; break;
     case "platform": screen = session.user.globalAdmin ? <PlatformOperations {...workspaceManagement} /> : <Empty title="需要平台管理员权限" />; break;
     default: screen = <Empty title="页面不存在" action={<Link className="button secondary" href="/">返回概览</Link>} />;

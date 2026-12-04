@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
 import { Providers } from "../components/providers";
+import { initialAppearanceScript, readSiteSettings } from "../lib/console-bootstrap";
 import "@fontsource-variable/inter";
 import "@fontsource-variable/source-sans-3";
 import "./styles.css";
@@ -18,6 +19,10 @@ export const viewport: Viewport = {
   viewportFit: "cover"
 };
 
-export default function Layout({ children }: { children: ReactNode }) {
-  return <html lang="zh-CN" data-type="software" suppressHydrationWarning><body><Providers>{children}</Providers></body></html>;
+export default async function Layout({ children }: { children: ReactNode }) {
+  const settings = await readSiteSettings();
+  return <html lang="zh-CN" data-type="software" suppressHydrationWarning>
+    <head><script dangerouslySetInnerHTML={{ __html: initialAppearanceScript(settings.appearance) }} /></head>
+    <body><Providers>{children}</Providers></body>
+  </html>;
 }

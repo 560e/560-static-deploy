@@ -17,6 +17,7 @@ test('platform site settings are saved and update the workbench, login, and brow
   await page.getByLabel('密码', { exact: true }).fill(admin.password);
   await page.getByRole('button', { name: '登录', exact: true }).click();
   await page.getByRole('link', { name: '系统设置' }).click();
+  await page.getByRole('link', { name: '站点与域名' }).click();
 
   const suffix = randomUUID().slice(0, 8);
   const nextTitle = '验收发布平台 ' + suffix;
@@ -137,7 +138,7 @@ test('site logo and favicon can be previewed, uploaded independently and removed
     return route.fulfill({ json: settings });
   });
 
-  await page.goto('/settings');
+  await page.goto('/settings/site');
   const logo = page.getByRole('group', { name: '站点 Logo', exact: true });
   const icon = page.getByRole('group', { name: '站点图标', exact: true });
   await logo.getByLabel('选择文件').setInputFiles({ name: 'invalid.txt', mimeType: 'text/plain', buffer: Buffer.from('rejected') });
@@ -193,7 +194,7 @@ test('site appearance persists across sessions and a browser override can return
     appearance = route.request().postDataJSON();
     return route.fulfill({ json: read() });
   });
-  await page.goto('/settings');
+  await page.goto('/settings/appearance');
   const panel = page.getByRole('region', { name: '外观', exact: true });
   const siteMode = panel.getByRole('group', { name: '站点默认显示模式' });
   await siteMode.getByRole('button', { name: '夜晚', exact: true }).click();
