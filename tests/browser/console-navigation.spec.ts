@@ -119,3 +119,12 @@ test('a rejected mobile logout is readable and a later login starts with the dra
   await page.getByRole('button', { name: '登录', exact: true }).click();
   await expect(more).toHaveAttribute('aria-expanded', 'false');
 });
+
+
+test('the saved display mode is applied before Next.js hydration', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('560deploy-theme', 'dark'));
+  await page.route('**/_next/static/**', route =>
+    route.request().resourceType() === 'script' ? route.abort() : route.continue());
+  await page.goto('/platform', { waitUntil: 'domcontentloaded' });
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+});

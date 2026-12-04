@@ -48,6 +48,11 @@ function currentPage(pathname: string, href: string) {
   return pathname === href || (href !== "/" && pathname.startsWith(href + "/"));
 }
 
+function writeWorkspacePreference(id: string) {
+  const secure = location.protocol === "https:" ? "; Secure" : "";
+  document.cookie = "deploy560-workspace=" + encodeURIComponent(id) + "; Path=/; SameSite=Lax; Max-Age=31536000" + secure;
+}
+
 const siteSettingsKey = ["site-settings"] as const;
 const emptyFavicon = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNgYAAAAAMAASsJTYQAAAAASUVORK5CYII=";
 
@@ -108,18 +113,22 @@ function Login({ settings, onSuccess }: { settings: SiteSettings; onSuccess(sess
   </main>;
 }
 
-export function Workbench({ initialSiteSettings }: { initialSiteSettings: SiteSettings }) {
+export function Workbench({ initialSiteSettings, initialSession, initialWorkspaceId }: {
+  initialSiteSettings: SiteSettings;
+  initialSession?: Session | null;
+  initialWorkspaceId?: string;
+}) {
   const router = useRouter();
   const queryClient = useQueryClient();
   const pathname = usePathname();
   const siteSettings = useResource(siteSettingsKey, signal => api<SiteSettings>(siteSettingsPath, undefined, { signal }));
   const settings = siteSettings.data ?? initialSiteSettings;
   const appearance = settings.appearance ?? defaultSiteAppearance;
-  const [session, setSession] = useState<Session | null | undefined>(undefined);
+  const [session, setSession] = useState<Session | null | undefined>(initialSession);
   const [sessionError, setSessionError] = useState("");
-  const [workspaceId, setWorkspaceId] = useState("");
+  const [workspaceId, setWorkspaceId] = useState<string | undefined>(initialWorkspaceId);
   const [menuOpen, setMenuOpen] = useState(false);
-  const [browserMode, setBrowserMode] = useState<DisplayMode | null>(null);
+  const [browserMode, setBrowserMode] = useState<DisplayMode | null | undefined>(undefined);
   const theme = browserMode ?? appearance.defaultMode;
   const [logoutError, setLogoutError] = useState("");
   const [logoutBusy, setLogoutBusy] = useState(false);
@@ -161,14 +170,16 @@ export function Workbench({ initialSiteSettings }: { initialSiteSettings: SiteSe
 
   useEffect(() => {
     const storedTheme = localStorage.getItem("560deploy-theme") as DisplayMode | null;
-    if (storedTheme && displayModes.includes(storedTheme)) setBrowserMode(storedTheme);
-    setWorkspaceId(localStorage.getItem("560deploy-workspace") ?? "");
+    setBrowserMode(storedTheme && displayModes.includes(storedTheme) ? storedTheme : null);
+    const storedWorkspace = localStorage.getItem("560deploy-workspace");
+    setWorkspaceId(storedWorkspace ?? initialWorkspaceId ?? "");
     const controller = new AbortController();
     void refreshSession(controller.signal);
     return () => controller.abort();
-  }, [refreshSession]);
+  }, [refreshSession, initialWorkspaceId]);
 
   useEffect(() => {
+    if (browserMode === undefined) return;
     const preferred = matchMedia("(prefers-color-scheme: dark)");
     const color = accentColorPattern.test(appearance.accentColor) ? appearance.accentColor : defaultSiteAppearance.accentColor;
     const apply = () => {
@@ -181,9 +192,14 @@ export function Workbench({ initialSiteSettings }: { initialSiteSettings: SiteSe
     apply();
     preferred.addEventListener("change", apply);
     return () => preferred.removeEventListener("change", apply);
-  }, [theme, appearance.accentColor]);
+  }, [browserMode, theme, appearance.accentColor]);
 
   const workspace = session?.workspaces.find(value => value.id === workspaceId) ?? session?.workspaces[0];
+  useEffect(() => {
+    if (workspaceId !== undefined && workspace?.id && workspace.id !== initialWorkspaceId) {
+      writeWorkspacePreference(workspace.id);
+    }
+  }, [initialWorkspaceId, workspace?.id, workspaceId]);
   const parts = pathname.split("/").filter(Boolean);
   const newProject = parts[0] === "projects" && parts[1] === "new" && parts.length === 2;
   const title = newProject ? "新建项目" : parts[0] === "deployments" && parts[1] === "new" ? "新建发布" : navigation.flatMap(group => group.links).find(item => currentPage(pathname, item.href))?.label ?? "工作台";
@@ -196,6 +212,7 @@ export function Workbench({ initialSiteSettings }: { initialSiteSettings: SiteSe
 
   function selectWorkspace(value: string) {
     localStorage.setItem("560deploy-workspace", value);
+    writeWorkspacePreference(value);
     setWorkspaceId(value);
     setMenuOpen(false);
     router.push("/");
@@ -222,17 +239,23 @@ export function Workbench({ initialSiteSettings }: { initialSiteSettings: SiteSe
       if (siteSettings.data) queryClient.setQueryData(siteSettingsKey, siteSettings.data);
       setSession(null);
       router.replace("/");
+      router.refresh();
     } catch (error) { setLogoutError(errorText(error)); }
     finally { setLogoutBusy(false); }
   }
 
   const documentMetadata = <><title>{settings.title}</title><link rel="icon" href={settings.iconUrl || emptyFavicon} /></>;
-  if (session === undefined) return <>{documentMetadata}<main className="loading-screen"><Brand large settings={settings} />{sessionError ? <Problem message={sessionError} retry={() => void refreshSession()} /> : <Loading label="正在连接工作台" />}</main></>;
-  if (session === null) return <>{documentMetadata}<Login settings={settings} onSuccess={setSession} /></>;
+  if (session === undefined || (session && session.workspaces.length > 1 && workspaceId === undefined)) {
+    return <>{documentMetadata}<main className="loading-screen">{sessionError ? <Problem message={sessionError} retry={() => void refreshSession()} /> : <Loading label="正在连接工作台" />}</main></>;
+  }
+  if (session === null) return <>{documentMetadata}<Login settings={settings} onSuccess={result => {
+    setSession(result);
+    router.refresh();
+  }} /></>;
   const siteSettingsPanel = session.user.globalAdmin && <SiteSettingsPanel settings={siteSettings.data} error={siteSettings.error} reload={siteSettings.reload}
     onSaved={applySiteSettings} />;
   const appearancePanel = <SiteAppearancePanel appearance={appearance} globalAdmin={session.user.globalAdmin}
-    browserMode={browserMode} onBrowserMode={pickTheme} onSaved={applySiteSettings} />;
+    browserMode={browserMode ?? null} onBrowserMode={pickTheme} onSaved={applySiteSettings} />;
   const workspaceManagement = {
     workspaces: session.workspaces,
     activeWorkspaceId: workspace?.id,

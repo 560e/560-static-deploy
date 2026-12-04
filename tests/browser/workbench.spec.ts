@@ -3,6 +3,25 @@ import { randomUUID } from 'node:crypto';
 
 test.skip(!process.env.TEST_DATABASE_URL || !process.env.TEST_REDIS_URL, 'Requires isolated PostgreSQL and Redis');
 
+test('an authenticated refresh renders the current console before browser scripts run', async ({ browser, baseURL }) => {
+  const context = await browser.newContext({ baseURL, javaScriptEnabled: false });
+  try {
+    const login = await context.request.post('/api/v1/auth/login', {
+      headers: { Origin: baseURL! },
+      data: { email: 'integration-admin@deploy.test', password: 'integration-only-strong-password' },
+    });
+    expect(login.status()).toBe(201);
+    const page = await context.newPage();
+    await page.goto('/platform');
+    await expect(page.getByRole('heading', { name: '平台管理', exact: true })).toBeVisible();
+    await page.reload();
+    await expect(page.getByRole('region', { name: '工作空间管理' })).toBeVisible();
+    await expect(page.getByText('正在连接工作台', { exact: false })).toHaveCount(0);
+  } finally {
+    await context.close();
+  }
+});
+
 test('an administrator can view and edit a saved Cloudflare account', async ({ page, baseURL }) => {
   await page.goto('/');
   await page.getByLabel('邮箱').fill('integration-admin@deploy.test');
