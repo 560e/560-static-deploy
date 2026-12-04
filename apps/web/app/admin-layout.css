@@ -40,7 +40,7 @@
 .admin-facts > div:last-child { padding-bottom: 0; }
 .admin-facts :is(dt, dd) { line-height: 20px; }
 .admin-facts dt { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
-.admin-facts dd { min-width: 0; text-align: end; overflow-wrap: anywhere; font-size: 13px; font-weight: 650; }
+.admin-facts dd { min-width: 0; text-align: end; overflow-wrap: anywhere; font-size: 13px; font-weight: 600; }
 .admin-facts dd > code { display: block; line-height: inherit; }
 
 .admin-list, .admin-guide ul { list-style: none; padding: 0; margin: 0; }
@@ -89,8 +89,8 @@
   color: var(--muted);
 }
 .theme-option:hover, .theme-option.active { background: var(--surface); color: var(--primary-text); }
-.theme-option.active { border-color: var(--line); box-shadow: var(--shadow); font-weight: 700; }
-.appearance-label { display: inline-flex; gap: 5px; align-items: center; justify-content: center; font-size: 12px; font-weight: 650; }
+.theme-option.active { border-color: var(--line); box-shadow: var(--shadow); font-weight: 600; }
+.appearance-label { display: inline-flex; gap: 5px; align-items: center; justify-content: center; font-size: 12px; font-weight: 600; }
 
 .settings-domain { container-type: inline-size; }
 .settings-domain-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 8px; align-items: end; }
@@ -151,7 +151,7 @@
 }
 .quota-readings > div:last-child { border-bottom: 0; padding-bottom: 0; }
 .quota-readings dt, .quota-readings small { color: var(--muted); font-size: 12px; }
-.quota-readings dd { font-weight: 650; }
+.quota-readings dd { font-weight: 600; }
 .quota-readings small { grid-column: 2; overflow-wrap: anywhere; }
 .settings-empty { color: var(--muted); font-size: 13px; padding-block: 3px; }
 .settings-reports > div { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
@@ -161,7 +161,7 @@
 .settings-report-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 6px; }
 .admin-audit { width: 100%; table-layout: fixed; border-collapse: collapse; text-align: start; font-size: 13px; }
 .admin-audit :is(th, td) { padding: 5px 8px; text-align: start; vertical-align: top; overflow-wrap: anywhere; }
-.admin-audit th { border-bottom: 1px solid var(--line); background: var(--raised); color: var(--muted); font-size: 12px; font-weight: 650; }
+.admin-audit th { border-bottom: 1px solid var(--line); background: var(--raised); color: var(--muted); font-size: 12px; font-weight: 600; }
 .admin-audit td { border-bottom: 1px solid var(--line); }
 .admin-audit tbody tr:last-child td { border-bottom: 0; }
 .admin-audit th:first-child { width: 28%; }
@@ -218,7 +218,7 @@
   min-height: 34px;
   padding: 4px 9px;
   color: var(--primary-text);
-  font-weight: 650;
+  font-weight: 600;
   border-radius: var(--control-radius);
 }
 .settings-index a:hover, .settings-index a:focus-visible { background: var(--primary-tint); }

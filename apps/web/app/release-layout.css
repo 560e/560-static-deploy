@@ -24,7 +24,7 @@
 .release-facts > div:last-child { padding-bottom: 0; }
 .release-facts dt { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; }
 .release-facts dt svg { color: var(--primary-text); }
-.release-facts dd { min-width: 0; font-size: 13px; font-weight: 650; overflow-wrap: anywhere; }
+.release-facts dd { min-width: 0; font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
 .release-facts dd small { display: block; margin-top: 3px; color: var(--muted); font-size: 12px; font-weight: 500; }
 .release-facts .provider-label { white-space: normal; }
 .release-selected-accounts { display: grid; gap: 2px; list-style: none; margin: 4px 0 0; padding: 0; color: var(--muted); font-size: 12px; font-weight: 500; }
@@ -56,7 +56,7 @@
   background: transparent;
   color: var(--muted);
   font-size: 13px;
-  font-weight: 650;
+  font-weight: 600;
   white-space: nowrap;
 }
 .release-status-filters button:hover { color: var(--text); }
@@ -119,4 +119,4 @@
 .release-wizard .wizard-steps { padding: 8px 12px; }
 .wizard-form .section-head { border-bottom-color: var(--line); }
 .release-wizard-summary { border-top: 3px solid var(--primary); }
-.release-detail .log-panel .logs { background: #162822; }
+.release-detail .log-panel .logs { background: #18222f; }

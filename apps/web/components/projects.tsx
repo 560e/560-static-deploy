@@ -3,10 +3,10 @@
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Activity, Archive, ArrowLeft, ArrowRight, Boxes, CheckCircle2, ChevronRight, CircleMinus, CircleX, Clock3, Cloud, CloudOff, Download, Flag, Folder, Globe2, HardDrive, Layers3, LayoutGrid, List, Plus, RefreshCw, Rocket, Search, Trash2, TriangleAlert, X } from "lucide-react";
+import { Activity, Archive, ArrowLeft, ArrowRight, ArrowUpRight, CheckCircle2, ChevronRight, CircleMinus, CircleX, Clock3, Cloud, CloudOff, Download, Flag, Folder, Globe2, HardDrive, Layers3, LayoutGrid, List, Plus, RefreshCw, Search, Trash2, TriangleAlert, X } from "lucide-react";
 import { type FormEvent, useCallback, useId, useState } from "react";
 import { api, downloadVersion, errorText, items, useDeploymentUpdates, useResource } from "../lib/api";
-import { canAdmin, canWrite, defaultProjectType, deploymentActive, formatBytes, formatDate, providerNames, webUrl, type Deployment, type Domain, type Project, type Stats, type Target, type Version, type Workspace } from "../lib/models";
+import { canAdmin, canWrite, defaultProjectType, deploymentActive, succeeded, formatBytes, formatDate, providerNames, webUrl, type Deployment, type Domain, type Project, type Stats, type Target, type Version, type Workspace } from "../lib/models";
 import { projectReleaseStatus } from "../lib/project-release-status";
 import { DeploymentTable } from "./deployments";
 import { GitHubSource } from "./github-source";
@@ -39,29 +39,37 @@ export function Dashboard({ workspace }: { workspace: Workspace }) {
   const recent = result.data?.deployments;
   const projects = result.data?.projects;
   const writable = canWrite(workspace);
+  const featured = recent?.find(release => succeeded(release.status));
+  const featuredProject = featured && (featured.project?.name ?? projects?.find(project => project.id === featured.projectId)?.name);
   const statCards = [
-    { name: "静态项目", value: stats?.projects ?? projects?.length, icon: Boxes, color: "blue", link: "/projects" },
-    { name: "已上线项目", value: stats?.online ?? projects?.filter(project => project.targets?.some(target => target.currentVersionId && target.url)).length, icon: Globe2, color: "green", link: "/projects" },
-    { name: "已连接账户", value: stats?.connectedAccounts, icon: Cloud, color: "purple", link: "/accounts" },
-    { name: "发布次数", value: stats?.deployments ?? recent?.length, icon: Rocket, color: "amber", link: "/deployments" }
+    { name: "静态项目", value: stats?.projects ?? projects?.length, link: "/projects" },
+    { name: "已上线项目", value: stats?.online ?? projects?.filter(project => project.targets?.some(target => target.currentVersionId && target.url)).length, link: "/projects" },
+    { name: "已连接账户", value: stats?.connectedAccounts, link: "/accounts" },
+    { name: "发布次数", value: stats?.deployments ?? recent?.length, link: "/deployments" }
   ];
   return <div className="page-column project-dashboard">
     <section className="dashboard-command" aria-label="工作空间概况">
-      <Header title="工作台概览" description={workspace.name} actions={writable && <Go href="/deployments/new" kind="primary">开始发布<ArrowRight size={16} /></Go>} />
-      <ul className="dashboard-summary" aria-label="工作空间统计" role="list">
-          {statCards.map(({ name, value, icon: Icon, color, link }) => <li key={name}><Link href={link} className="dashboard-stat">
-            <span className={"stat-icon " + color}><Icon size={18} strokeWidth={1.8} /></span>
-            <span><span className="stat-name">{name}</span><strong>{value?.toLocaleString("zh-CN") ?? "—"}</strong></span>
-            <ChevronRight size={15} aria-hidden="true" />
-          </Link></li>)}
+      <div className={"dashboard-intro" + (featured && featuredProject ? " has-feature" : "")}>
+        <Header title="工作台概览" description={workspace.name} actions={writable && <Go href="/deployments/new" kind="primary">开始发布<ArrowRight size={16} /></Go>} />
+        {featured && featuredProject && <Link className="dashboard-feature" href={"/deployments/" + featured.id}>
+          <span className="dashboard-feature-top"><span>最近成功发布</span><ArrowUpRight size={16} aria-hidden="true" /></span>
+          <strong>{featuredProject}</strong>
+          <span className="dashboard-feature-meta"><ProviderLabel provider={featured.provider ?? featured.target?.provider} /><time dateTime={featured.createdAt}>{formatDate(featured.createdAt)}</time></span>
+        </Link>}
+      </div>
+      <ul className="panel dashboard-summary" aria-label="工作空间统计" role="list">
+        {statCards.map(({ name, value, link }) => <li key={name}><Link href={link} className="dashboard-stat">
+          <span><span className="stat-name">{name}</span><strong>{value?.toLocaleString("zh-CN") ?? "—"}</strong></span>
+          <ChevronRight size={15} aria-hidden="true" />
+        </Link></li>)}
       </ul>
     </section>
     <Problem message={result.error ?? result.data?.failure} retry={result.reload} />
     <section className="panel dash-panel dashboard-recent"><SectionHead title="近期发布" action={<TextLink href="/deployments">查看发布记录</TextLink>} />
       {recent?.length ? <DeploymentTable deployments={recent.slice(0, 5)} projects={projects} /> : result.loading ? <Loading /> : <Empty title={recent ? "暂无发布记录" : "发布记录暂不可用"} icon={Activity} />}
     </section>
-    <div className="page-columns panel-row">
-      <section className="panel dash-panel dashboard-trend"><SectionHead title="发布趋势" description="近 7 天的发布任务" action={<span className="chart-legend"><i />已验证<i />其他发布</span>} />
+    <div className="page-columns panel-row dashboard-analysis">
+      <section className="panel dash-panel dashboard-trend"><SectionHead title="发布趋势" description="近 7 天的发布任务" action={<span className="chart-legend"><i aria-hidden="true" />发布成功<i aria-hidden="true" />其他发布</span>} />
         {recent ? <ReleaseTrend data={recent} /> : result.loading ? <Loading /> : <Empty title="发布趋势暂不可用" icon={Activity} />}
       </section>
       <section className="panel dash-panel dashboard-projects"><SectionHead title="项目速览" action={<TextLink href="/projects">全部项目</TextLink>} />
@@ -77,7 +85,7 @@ function ProjectCover({ source, placeholder = false }: { source?: string | null;
   const [unavailable, setUnavailable] = useState("");
   const url = webUrl(source);
   if (!url?.startsWith("https://") || unavailable === url) {
-    return placeholder ? <div className="project-cover project-cover-placeholder" aria-hidden="true"><Folder size={28} strokeWidth={1.6} /></div> : null;
+    return placeholder ? <div className="project-cover project-cover-placeholder" aria-hidden="true"><Folder size={16} strokeWidth={1.5} /></div> : null;
   }
   return <img className="project-cover" src={url} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer"
     onError={() => setUnavailable(url)} />;

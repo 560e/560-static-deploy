@@ -36,7 +36,7 @@
   padding-inline: 5px;
   color: var(--text);
   font-size: 13px;
-  font-weight: 720;
+  font-weight: 600;
   overflow-wrap: anywhere;
 }
 
@@ -60,8 +60,8 @@
   padding: 11px 13px;
 }
 
-.platform-counter dt { color: var(--muted); font-size: 13px; font-weight: 650; }
-.platform-counter dd { font-size: 24px; font-weight: 760; font-variant-numeric: tabular-nums; line-height: 1.16; }
+.platform-counter dt { color: var(--muted); font-size: 13px; font-weight: 600; }
+.platform-counter dd { font-size: 24px; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1.16; }
 .platform-counter.total { background: var(--primary-tint); }
 .platform-counter.total :is(dt, dd) { color: var(--primary-text); }
 .platform-counter.total dt { min-height: 24px; display: flex; align-items: center; }

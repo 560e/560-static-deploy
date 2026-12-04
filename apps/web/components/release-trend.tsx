@@ -31,11 +31,11 @@ export default function ReleaseTrend({ data }: { data: Deployment[] }) {
   return <div className="chart" aria-label="近七天每日发布数">
     <ResponsiveContainer width="100%" height="100%" minWidth={1} initialDimension={{ width: 360, height: 146 }}>
       <BarChart data={days} margin={{ top: 4, right: 0, bottom: 0, left: 0 }} maxBarSize={31}>
-        <CartesianGrid vertical={false} stroke="var(--line-strong)" strokeDasharray="3 3" />
-        <XAxis dataKey="label" axisLine={false} tickLine={false} tickMargin={6} tick={{ fill: "var(--muted)", fontSize: 10 }} height={22} />
-        <YAxis hide allowDecimals={false} domain={[0, value => Math.max(1, value)]} />
+        <CartesianGrid vertical={false} stroke="var(--line)" />
+        <XAxis dataKey="label" axisLine={false} tickLine={false} tickMargin={6} tick={{ fill: "var(--muted)", fontSize: 11 }} height={22} />
+        <YAxis width={24} axisLine={false} tickLine={false} tick={{ fill: "var(--muted)", fontSize: 11 }} allowDecimals={false} domain={[0, value => Math.max(1, value)]} />
         <Tooltip cursor={{ fill: "var(--subtle)" }} contentStyle={{ background: "var(--surface)", border: "1px solid var(--line)", color: "var(--text)", borderRadius: 8 }} />
-        <Bar dataKey="successful" name="已验证" stackId="activity" fill="var(--primary)" isAnimationActive={false} />
+        <Bar dataKey="successful" name="发布成功" stackId="activity" fill="var(--primary)" isAnimationActive={false} />
         <Bar dataKey="remaining" name="其他发布" stackId="activity" fill="var(--chart-other)" radius={[4, 4, 0, 0]} isAnimationActive={false} />
       </BarChart>
     </ResponsiveContainer>
