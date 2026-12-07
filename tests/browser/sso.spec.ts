@@ -84,6 +84,36 @@ test('an unlinked scan directs the user to link a local account after password l
   await expect(page.getByLabel('邮箱或用户名')).toBeVisible();
 });
 
+test('an unbound scan prompts for the existing account and signs in after binding', async ({ page }) => {
+  await stubSso(page);
+  await page.route('**/api/v1/auth/sso/bind', route => route.fulfill({ json: memberSession }));
+  const scan = 'a'.repeat(43);
+  await page.goto('/?sso=bind&scan=' + scan);
+  await expect(page.getByRole('heading', { name: '绑定微信并登录' })).toBeVisible();
+  await page.getByLabel('邮箱或用户名').fill(memberSession.user.email);
+  await page.getByLabel('密码').fill('fixture-password');
+  const pending = page.waitForRequest('**/api/v1/auth/sso/bind');
+  await page.getByRole('button', { name: '绑定并登录' }).click();
+  expect((await pending).postDataJSON()).toEqual({ scan, credentials: { email: memberSession.user.email, password: 'fixture-password' } });
+  await expect(page).toHaveURL(/\/$/);
+  await expect(page.getByRole('heading', { name: '工作台概览' })).toBeVisible();
+});
+
+test('the platform administrator can turn WeChat scan login off and back on in settings', async ({ page }) => {
+  await stubSso(page, { session: { ...memberSession, user: { ...memberSession.user, globalAdmin: true } } });
+  let enabled = true;
+  await page.route('**/api/v1/auth/sso/settings', route => {
+    if (route.request().method() === 'PUT') ({ enabled } = route.request().postDataJSON());
+    return route.fulfill({ json: { configured: true, enabled } });
+  });
+  await page.goto('/settings');
+  await page.getByRole('link', { name: '微信登录', exact: true }).click();
+  await page.getByRole('button', { name: '关闭扫码登录' }).click();
+  await expect(page.getByRole('region', { name: '微信扫码登录设置' }).getByRole('status')).toHaveText('微信扫码登录已关闭。');
+  await page.getByRole('button', { name: '开启扫码登录' }).click();
+  await expect(page.getByRole('region', { name: '微信扫码登录设置' }).getByRole('status')).toHaveText('微信扫码登录已开启。');
+});
+
 test('a workspace member sends their current password only in the binding request', async ({ page }) => {
   await stubSso(page, { session: memberSession });
   await stubAuthorization(page);

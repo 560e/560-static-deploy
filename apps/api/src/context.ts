@@ -64,6 +64,12 @@ export class ApiContext {
   }
 
   async signIn(request: Request, response: Response, body: unknown) {
+    const user = await this.verifyLogin(request, body);
+    await this.createSession(response, user.id, user);
+    return this.sessionPayload({ user });
+  }
+
+  async verifyLogin(request: Request, body: unknown) {
     this.csrf(request);
     const data = parse(loginInput, body);
     const identifier = 'email' in data ? data.email : data.username;
@@ -75,11 +81,12 @@ export class ApiContext {
     this.dummyDigest ??= passwordHash(opaqueToken());
     const valid = await passwordMatches(user?.passwordHash ?? await this.dummyDigest, data.password);
     if (!user?.active || !valid) throw new ApiError(401, 'INVALID_LOGIN', '账号或密码错误');
-    await this.createSession(response, user.id, user);
-    return this.sessionPayload({ user });
+    return user;
   }
 
-  async createSession(response: Response, userId: string, verified?: LoginCredential) {
+  async createSession(response: Response, userId: string, verified?: LoginCredential & {
+    beforeSession?: (tx: Prisma.TransactionClient) => Promise<void>;
+  }) {
     const token = opaqueToken('ds_');
     const data = { userId, digest: tokenHash(token), expiresAt: new Date(Date.now() + sessionAgeMs) };
     if (verified) {
@@ -91,6 +98,7 @@ export class ApiContext {
           FOR SHARE
         `);
         if (!matches.length) throw new ApiError(401, 'INVALID_LOGIN', '账号或密码错误');
+        await verified.beforeSession?.(tx);
         await tx.userSession.create({ data });
       });
     } else {

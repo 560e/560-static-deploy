@@ -2,18 +2,19 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Activity, Building2, ChevronRight, CircleUserRound, ClipboardList, Gauge, Globe2, HardDrive, Palette, Server, ShieldCheck } from "lucide-react";
+import { Activity, Building2, ChevronRight, CircleUserRound, ClipboardList, Gauge, Globe2, HardDrive, Palette, QrCode, Server, ShieldCheck } from "lucide-react";
 import { useEffect, type ReactNode } from "react";
 import { api, useResource } from "../lib/api";
 import { canAdmin, formatBytes, roleNames, type Stats, type Workspace } from "../lib/models";
 import { AccountQuotaPanel, AuditLogPanel, ProjectReportsPanel, ServiceStatusPanel } from "./admin-operations";
 import { PublishingDomainPanel, PublishingPathRulePanel } from "./publishing-links";
-import { SsoAccountPanel } from "./sso";
+import { SsoAccountPanel, SsoSettingsPanel } from "./sso";
 import { Go, Header, Loading, Problem, SectionHead } from "./ui";
 
 const settingsSections = [
   { key: "workspace", href: "/settings", label: "账户与工作空间", description: "查看当前工作空间、资源用量和五六零账号绑定。", icon: Building2 },
   { key: "account", href: "/settings/account", label: "账号设置", description: "管理自己的登录用户名和密码。", icon: CircleUserRound },
+  { key: "wechat", href: "/settings/wechat", label: "微信登录", description: "管理微信公众号扫码登录和绑定入口。", icon: QrCode },
   { key: "appearance", href: "/settings/appearance", label: "外观", description: "调整主题颜色和显示模式。", icon: Palette },
   { key: "site", href: "/settings/site", label: "站点与域名", description: "管理站点品牌、统一发布域名和短码规则。", icon: Globe2 },
   { key: "service", href: "/settings/service-status", label: "服务状态", description: "检查数据库、Redis 和发布 Worker 的连接。", icon: Activity },
@@ -71,13 +72,14 @@ export function Settings({ pathname, workspace, appearance, siteSettings, accoun
 
   const sections = settingsSections.filter(section => {
     if (section.key === "workspace" || section.key === "appearance") return true;
-    if (section.key === "site" || section.key === "account") return globalAdmin;
+    if (section.key === "site" || section.key === "account" || section.key === "wechat") return globalAdmin;
     return canAdmin(workspace);
   });
   const current = sections.find(section => section.href === path);
   const panels = {
     workspace: <WorkspaceSettings workspace={workspace} />,
     account: accountSettings,
+    wechat: <SsoSettingsPanel />,
     appearance,
     site: <>{siteSettings}<PublishingDomainPanel workspace={workspace} /><PublishingPathRulePanel workspace={workspace} /></>,
     service: <ServiceStatusPanel workspaceId={workspace.id} />,

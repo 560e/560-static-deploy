@@ -25,7 +25,7 @@ import { ReleaseWizard } from "./release-wizard";
 import { Settings } from "./settings";
 import { SiteAppearancePanel } from "./site-appearance";
 import { SiteCopyright, SiteSettingsPanel } from "./site-settings";
-import { SsoAccountPanel, useSso } from "./sso";
+import { SsoAccountPanel, SsoSettingsPanel, useSso } from "./sso";
 import { Brand, Empty, Field, Loading, Problem } from "./ui";
 import { WorkspaceManagement } from "./workspace-management";
 import { ProviderUsagePage } from "./provider-usage";
@@ -69,21 +69,28 @@ const credentials = z.object({
 
 function Login({ settings, notice, onSuccess }: { settings: SiteSettings; notice: string; onSuccess(session: Session): void }) {
   const sso = useSso("LOGIN");
+  const router = useRouter();
   const { register, handleSubmit, setError, formState: { errors, isSubmitting } } = useForm<z.input<typeof credentials>, unknown, z.output<typeof credentials>>({
     resolver: zodResolver(credentials),
     defaultValues: { account: "", password: "" },
   });
   const submit = handleSubmit(async ({ account, password }) => {
     const body = account.includes("@") ? { email: account, password } : { username: account, password };
-    try { onSuccess(await api<Session>("/auth/login", undefined, { body })); }
+    try {
+      if (sso.pendingScan) {
+        const result = await api<Session>("/auth/sso/bind", undefined, { body: { scan: sso.pendingScan, credentials: body } });
+        router.replace("/");
+        onSuccess(result);
+      } else onSuccess(await api<Session>("/auth/login", undefined, { body }));
+    }
     catch (error) { setError("root.server", { message: errorText(error) }); }
   });
   return <main className="login">
     <div className="login-main">
       <Brand large settings={settings} />
       <div className="login-form-wrap">
-        <h1>登录工作台</h1>
-        <p>管理你的静态站点、版本和托管目标。</p>
+        <h1>{sso.pendingScan ? "绑定微信并登录" : "登录工作台"}</h1>
+        <p>{sso.pendingScan ? "微信验证已完成。请用已注册的工作台账号和密码完成绑定。" : "管理你的静态站点、版本和托管目标。"}</p>
         <div className="stack">
           {notice && <div className="notice good" role="status">{notice}</div>}
           <Problem message={sso.problem} />
@@ -96,8 +103,9 @@ function Login({ settings, notice, onSuccess }: { settings: SiteSettings; notice
               </div>
             </fieldset>
             <Problem message={errors.account?.message ?? errors.password?.message ?? errors.root?.server?.message} />
-            <Button variant="primary" type="submit" className="login-submit" disabled={isSubmitting || sso.starting}>{isSubmitting ? "登录中…" : "登录"}<ArrowRight size={17} /></Button>
+            <Button variant="primary" type="submit" className="login-submit" disabled={isSubmitting || sso.starting}>{isSubmitting ? "登录中…" : sso.pendingScan ? "绑定并登录" : "登录"}<ArrowRight size={17} /></Button>
           </form>
+          {sso.pendingScan && <Link className="button secondary" href="/">返回登录</Link>}
           {sso.status.data?.enabled && <Button disabled={isSubmitting || sso.starting} onClick={() => void sso.start({ mode: "LOGIN" })}>
             <QrCode size={17} aria-hidden="true" />{sso.starting ? "正在跳转…" : "五六零微信扫码登录"}
           </Button>}
@@ -283,6 +291,7 @@ export function Workbench({ initialSiteSettings, initialSession, initialWorkspac
     <Problem message={logoutError} />
     {session.user.globalAdmin && (pathname === "/settings/account" ? accountSettings : <Link className="button secondary" href="/settings/account">账号设置</Link>)}
     <SsoAccountPanel />
+    {session.user.globalAdmin && <SsoSettingsPanel />}
     {session.user.globalAdmin && <WorkspaceManagement {...workspaceManagement} />}
     {session.user.globalAdmin && appearancePanel}
     {siteSettingsPanel}

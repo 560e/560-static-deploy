@@ -1,11 +1,12 @@
 "use client";
 
 import { QrCode } from "lucide-react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "next/navigation";
 import { type FormEvent, useEffect, useRef, useState } from "react";
-import { api, ApiError, useResource } from "../lib/api";
+import { api, ApiError, errorText, useResource } from "../lib/api";
 import { Button } from "./button";
-import { Field, Problem, SectionHead } from "./ui";
+import { Field, Loading, Problem, SectionHead } from "./ui";
 
 type SsoStart = { mode: "LOGIN" } | { mode: "LINK"; password: string };
 type SsoMode = SsoStart["mode"];
@@ -32,7 +33,10 @@ function callbackProblem(mode: SsoMode, result: string | null) {
 }
 
 export function useSso(mode: SsoMode) {
-  const result = useSearchParams().get("sso");
+  const params = useSearchParams();
+  const result = params.get("sso");
+  const scan = params.get("scan");
+  const pendingScan = mode === "LOGIN" && result === "bind" && scan && /^[A-Za-z0-9_-]{43}$/.test(scan) ? scan : null;
   const status = useResource<SsoStatus>(["sso", mode], signal => api(ssoPath, undefined, { signal }));
   const [starting, setStarting] = useState(false);
   const [problem, setProblem] = useState<string>();
@@ -74,7 +78,41 @@ export function useSso(mode: SsoMode) {
     }
   }
 
-  return { status, starting, problem: problem ?? callbackProblem(mode, result), start };
+  return { status, starting, pendingScan, problem: problem ?? callbackProblem(mode, result), start };
+}
+
+type SsoSettings = { configured: boolean; enabled: boolean };
+
+export function SsoSettingsPanel() {
+  const client = useQueryClient();
+  const path = ssoPath + "/settings";
+  const { data, error, loading, reload } = useResource(["sso-settings"], signal => api<SsoSettings>(path, undefined, { signal }));
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState("");
+  const [notice, setNotice] = useState("");
+
+  async function toggle(enabled: boolean) {
+    setProblem(""); setNotice(""); setBusy(true);
+    try {
+      const saved = await api<SsoSettings>(path, undefined, { method: "PUT", body: { enabled } });
+      client.setQueryData(["sso-settings"], saved);
+      void client.invalidateQueries({ queryKey: ["sso"] });
+      setNotice(saved.enabled ? "微信扫码登录已开启。" : "微信扫码登录已关闭。");
+    } catch (failure) { setProblem(errorText(failure)); }
+    finally { setBusy(false); }
+  }
+
+  return <section className="panel form-panel" aria-label="微信扫码登录设置">
+    <SectionHead title="微信扫码登录" description="使用五六零账号中心的微信公众号。已注册用户绑定微信后，可扫码直接登录。" action={<QrCode size={20} aria-hidden="true" />} />
+    <Problem message={error ?? problem} retry={error ? reload : undefined} />
+    {data ? <div className="stack">
+      <p>{!data.configured ? "五六零 SSO 客户端尚未配置。" : data.enabled ? "当前已开启扫码登录和微信绑定。" : "当前使用工作台账号和密码登录。"}</p>
+      <div className="inline-actions"><Button type="button" disabled={!data.configured || busy} onClick={() => void toggle(!data.enabled)}>
+        {busy ? "正在保存…" : data.enabled ? "关闭扫码登录" : "开启扫码登录"}
+      </Button></div>
+      {notice && <div className="notice good" role="status">{notice}</div>}
+    </div> : loading && <Loading />}
+  </section>;
 }
 
 export function SsoAccountPanel() {
@@ -92,7 +130,7 @@ export function SsoAccountPanel() {
   }
 
   return <section className="panel form-panel" aria-label="五六零账号">
-    <SectionHead title="五六零账号" action={<QrCode size={20} aria-hidden="true" />} />
+    <SectionHead title="五六零账号" description="绑定微信公众号后，可以用微信扫码登录此工作台。" action={<QrCode size={20} aria-hidden="true" />} />
     <Problem message={sso.problem} />
     {enabled && (linked ? <div className="notice good" role="status">已绑定，可以使用微信扫码登录。</div> :
       <form className="stack" method="post" onSubmit={submit}>

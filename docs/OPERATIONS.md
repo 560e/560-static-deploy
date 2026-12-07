@@ -25,11 +25,11 @@
 
 ## 五六零 SSO 公众号扫码登录
 
-在五六零账号中心登记静态发布平台专用的机密 OIDC 应用，启用 Authorization Code 和 S256，并为该应用启用正式微信公众号提供方。在账号中心与正式微信适配器登记同一客户端及精确回调 `${PUBLIC_ORIGIN}/api/v1/auth/sso/callback`。当前桌面验收应用为 `560-static-deploy`，提供方为 `wechat-identity-production`，回调为 `http://127.0.0.1:3000/api/v1/auth/sso/callback`。手机通过账号中心的 HTTPS 页面完成微信授权，发起扫码的电脑浏览器接收本机回调。 [五六零 SSO discovery](https://auth.560e.com/.well-known/openid-configuration)
+在五六零账号中心登记静态发布平台专用的机密 OIDC 应用，启用 Authorization Code 和 S256，并为该应用启用正式微信公众号提供方。在账号中心与正式微信适配器登记同一客户端及精确回调 `${PUBLIC_ORIGIN}/api/v1/auth/sso/callback`。Demo 客户端为 `560-static-deploy`，提供方为 `wechat-identity-production`，正式回调为 `https://demo.560e.com/api/v1/auth/sso/callback`，桌面验收回调为 `http://127.0.0.1:3000/api/v1/auth/sso/callback`。手机在账号中心页面完成微信授权后，发起扫码的浏览器自动接收回调。 [五六零 SSO discovery](https://auth.560e.com/.well-known/openid-configuration)
 
 API 读取 `SSO_ISSUER`、`SSO_CLIENT_ID`、`SSO_CLIENT_SECRET` 和 `SSO_WECHAT_PROVIDER`。issuer 使用 `https://auth.560e.com`，提供方填写此应用获准使用的名称。Compose 从部署环境注入，systemd API 可使用 `/etc/560deploy/sso.env`。回调路由的代理日志应省略查询参数。桌面联调可设置 `SSO_ALLOW_HTTP_LOOPBACK=true`，HTTP 只用于环回地址。
 
-先用已有工作台账号登录，在「系统设置」中验证工作台密码并绑定微信。完成关联后，可从登录页打开账号中心的微信公众号扫码页面。首次扫码关注和已关注后扫码均由账号中心处理。本地账号继续使用自身的工作空间和权限。正式验收使用已关注与未关注的测试微信账号分别完成绑定、退出和重新扫码登录。
+在「系统设置 → 微信登录」开启或关闭扫码登录和微信绑定。关闭后仍可使用工作台账号和密码登录。已注册用户可以在登录页扫码后以工作台账号和密码完成绑定并登录，也可以登录后在「系统设置 → 账户与工作空间 → 五六零账号」验证当前密码再扫码绑定。绑定完成后，后续扫码授权直接登录原账号，继续使用该账号的工作空间和权限。首次扫码关注和已关注后扫码均由账号中心处理。扫码后绑定仅限发起扫码的浏览器，凭证在五分钟内单次使用。
 
 需要紧急关闭扫码入口时，从 API 运行环境移除 SSO 配置并重启 API。需要解除个别用户的绑定时，由运维暂停 API，核对本地用户 ID 与 issuer，在同一数据库事务中移除对应的 `sso_identities` 记录、撤销其工作台会话并记录审计，再恢复 API。该用户可以使用工作台密码登录并重新绑定。
 

@@ -86,7 +86,7 @@ async function startIssuer() {
   issuer = 'http://127.0.0.1:' + address.port;
 }
 
-function request(path: string, options: { body?: unknown; cookie?: string; requestOrigin?: string } = {}) {
+function request(path: string, options: { body?: unknown; cookie?: string; requestOrigin?: string; method?: string } = {}) {
   const { body, cookie, requestOrigin = body === undefined ? '' : origin } = options;
   const headers = new Headers();
   if (requestOrigin) headers.set('Origin', requestOrigin);
@@ -94,7 +94,7 @@ function request(path: string, options: { body?: unknown; cookie?: string; reque
   if (body !== undefined) headers.set('Content-Type', 'application/json');
   return fetch(api + path, {
     headers,
-    method: body === undefined ? 'GET' : 'POST',
+    method: options.method ?? (body === undefined ? 'GET' : 'POST'),
     body: body === undefined ? undefined : JSON.stringify(body),
     redirect: 'manual',
     signal: AbortSignal.timeout(5000),
@@ -209,7 +209,7 @@ test.skipIf(!enabled)('only a verified identity linked by the current password a
     for (const claims of [undefined, { sub: 'unknown-' + fixtureName, email: unknownEmail }]) {
       const unbound = await begin('LOGIN', undefined, { claims });
       const denied = await request(unbound.path, { cookie: unbound.flowCookie });
-      expectRedirect(denied, '/?sso=unlinked');
+      expect(denied.headers.get('location')).toMatch(/^\/\?sso=bind&scan=[A-Za-z0-9_-]{43}$/);
       expect(denied.headers.getSetCookie().some(value => value.startsWith(sessionCookie + '='))).toBe(false);
     }
     expect(await db.user.findUnique({ where: { email: unknownEmail } })).toBeNull();
@@ -277,6 +277,72 @@ test.skipIf(!enabled)('only a verified identity linked by the current password a
         db.workspace.delete({ where: { slug: fixtureName } }),
       ]);
     }
+    await db.$disconnect();
+  }
+});
+
+test.skipIf(!enabled)('an unlinked scan can bind only after password verification in the initiating browser', async () => {
+  const db = createDatabase(database);
+  const username = 'bind-' + fixtureName;
+  const user = await db.user.create({ data: { email: username + '@deploy.test', username, name: 'Bind fixture', passwordHash: await passwordHash(password) } });
+  try {
+    const fresh = await begin('LOGIN', undefined, { claims: { sub: 'bind-' + fixtureName } });
+    const callback = await request(fresh.path, { cookie: fresh.flowCookie });
+    const location = new URL(callback.headers.get('location')!, origin);
+    expect(location.searchParams.get('sso')).toBe('bind');
+    const scan = location.searchParams.get('scan');
+    const pending = browserCookie(callback, 'deploy560_sso_bind_' + scan);
+    const bind = (secret: string, cookie?: string) => request('/auth/sso/bind', { body: { scan, credentials: { username, password: secret } }, cookie });
+    expect((await bind(password)).status).toBe(410);
+    expect((await bind('wrong-fixture-password', pending)).status).toBe(401);
+    expect(await db.ssoIdentity.count({ where: { userId: user.id } })).toBe(0);
+    const [first, second] = await Promise.all([bind(password, pending), bind(password, pending)]);
+    expect([first.status, second.status].sort()).toEqual([200, 410]);
+    const successful = first.ok ? first : second;
+    expect((await successful.json()).user).toMatchObject({ id: user.id, globalAdmin: false });
+    expect((await (await request('/auth/session', { cookie: browserCookie(successful, sessionCookie) })).json()).user.id).toBe(user.id);
+    expect(await db.ssoIdentity.count({ where: { userId: user.id } })).toBe(1);
+    const conflict = await begin('LOGIN', undefined, { claims: { sub: 'conflict-' + fixtureName } });
+    const conflictCallback = await request(conflict.path, { cookie: conflict.flowCookie });
+    const conflictScan = new URL(conflictCallback.headers.get('location')!, origin).searchParams.get('scan');
+    const conflictCookie = browserCookie(conflictCallback, 'deploy560_sso_bind_' + conflictScan);
+    const response = await request('/auth/sso/bind', { body: { scan: conflictScan, credentials: { username, password } }, cookie: conflictCookie });
+    expect(response.status).toBe(409);
+    expect(response.headers.getSetCookie().some(value => value.startsWith(sessionCookie + '='))).toBe(false);
+  } finally {
+    await db.auditLog.deleteMany({ where: { userId: user.id } });
+    await db.userSession.deleteMany({ where: { userId: user.id } });
+    await db.user.delete({ where: { id: user.id } });
+    await db.$disconnect();
+  }
+});
+
+test.skipIf(!enabled)('only a platform administrator can switch scan login off and password login remains available', async () => {
+  const db = createDatabase(database);
+  const names = ['admin', 'member'].map(role => role + '-' + fixtureName);
+  try {
+    for (const [index, username] of names.entries()) await db.user.create({ data: {
+      email: username + '@deploy.test', username, name: username, passwordHash: await passwordHash(password), globalAdmin: index === 0,
+    } });
+    const login = (username: string) => request('/auth/login', { body: { username, password } });
+    const [admin, member] = await Promise.all(names.map(async username => browserCookie(await login(username), sessionCookie)));
+    const path = '/auth/sso/settings';
+    const change = (enabled: boolean, cookie: string) => request(path, { method: 'PUT', body: { enabled }, cookie });
+    const flow = await begin('LOGIN');
+    expect((await change(false, member)).status).toBe(403);
+    expect(await (await change(false, admin)).json()).toEqual({ configured: true, enabled: false });
+    expect(await (await request('/auth/sso')).json()).toEqual({ enabled: false, linked: false });
+    expect((await request('/auth/sso/start', { body: { mode: 'LOGIN' } })).status).toBe(503);
+    expectRedirect(await request(flow.path, { cookie: flow.flowCookie }), '/?sso=failed');
+    expect((await login(names[0])).status).toBe(201);
+    expect(await (await change(true, admin)).json()).toEqual({ configured: true, enabled: true });
+  } finally {
+    await db.systemSetting.deleteMany({ where: { key: 'auth.sso.enabled' } });
+    const users = { username: { in: names } };
+    const ids = (await db.user.findMany({ where: users, select: { id: true } })).map(user => user.id);
+    await db.auditLog.deleteMany({ where: { userId: { in: ids } } });
+    await db.userSession.deleteMany({ where: { user: users } });
+    await db.user.deleteMany({ where: users });
     await db.$disconnect();
   }
 });
