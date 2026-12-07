@@ -111,10 +111,12 @@ export class ProjectAccountsController {
       },
     });
     const visible = paginated(items, page(query).limit);
-    const base = visible.items.some(item => item.publicPaths.length && item.batches.length)
-      ? publicAddressBase(this.ctx, await publishingDomain(this.ctx.db)) : null;
+    const domain = visible.items.some(item => item.publicPaths.length && item.batches.length)
+      ? await publishingDomain(this.ctx.db) : null;
     return { ...visible, items: visible.items.map(({ publicPaths, batches, ...project }) => ({
-      ...project, ...(base && publicPaths[0] && batches.length ? { unifiedPublicUrl: base + publicPaths[0].slug + '/' } : {}),
+      ...project, ...(publicPaths[0] && batches.length ? {
+        unifiedPublicUrl: publicAddressBase(this.ctx, domain, publicPaths[0].slug) + publicPaths[0].slug + '/',
+      } : {}),
     })) };
   }
 

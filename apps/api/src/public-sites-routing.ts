@@ -1,6 +1,7 @@
 import { posix } from 'node:path';
 import { normalizeAssetPath, type ManifestFile } from '@560/validation';
 import { z } from 'zod';
+import { rootPublicSegment } from '../../../packages/validation/src/public-site-path.ts';
 
 export const consoleSitePrefix = '/p/';
 export const ingressSitePrefix = '/__published/';
@@ -12,6 +13,7 @@ export const publicSitePath = z.string().trim().toLowerCase()
 export function publicSiteMount(path: string) {
   if (path === '/p' || path.startsWith(consoleSitePrefix)) return consoleSitePrefix;
   if (path === '/__published' || path.startsWith(ingressSitePrefix)) return ingressSitePrefix;
+  if (rootPublicSegment(path)) return '/';
 }
 
 export function publicSiteRequest(raw: string, host?: string, dedicatedHost?: string | null) {
@@ -20,7 +22,7 @@ export function publicSiteRequest(raw: string, host?: string, dedicatedHost?: st
   const search = query === -1 ? '' : raw.slice(query);
   const prefix = publicSiteMount(pathname);
   if (!prefix) return null;
-  const sandbox = prefix === consoleSitePrefix;
+  const sandbox = prefix !== ingressSitePrefix;
   if (!sandbox && (!dedicatedHost || host?.toLowerCase().replace(/:\d+$/, '') !== dedicatedHost)) return null;
 
   const segments = pathname.slice(prefix.length).split('/');
@@ -35,7 +37,7 @@ export function publicSiteRequest(raw: string, host?: string, dedicatedHost?: st
     if (decoded.some(segment => !segment || segment.includes('/') || segment.includes('\\'))) return null;
     file = decoded.length ? normalizeAssetPath(decoded.join('/'), true) : '';
   } catch { return null; }
-  return { slug, file, sandbox, mount: sandbox ? consoleSitePrefix : '/', search, directory };
+  return { slug, file, sandbox, mount: prefix === ingressSitePrefix ? '/' : prefix, search, directory };
 }
 
 export function selectPublicFile(files: readonly ManifestFile[], path: string, directory: boolean, spa: boolean, navigation: boolean) {

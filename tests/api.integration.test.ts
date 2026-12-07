@@ -572,6 +572,7 @@ test.skipIf(!enabled)('unified publishing uses stable paths, eligible versions a
   const project = (await request('/projects', { method: 'POST', body: { name: 'Unified publishing fixture', slug: 'unified-' + unique() } })).data;
   const projectPath = '/projects/' + project.id;
   const settings = '/system/publishing-domain';
+  const pathRule = '/system/publishing-path-rule';
   const account = (await request('/provider-accounts', { method: 'POST', body: {
     provider: 'vercel', name: 'Unified publishing fixture account', accountId: 'team_fixtureUnified', token: 'synthetic-unified-fixture-token',
   } })).data;
@@ -605,6 +606,8 @@ test.skipIf(!enabled)('unified publishing uses stable paths, eligible versions a
   }
   try {
     const originalSettings = (await request(settings)).data;
+    expect((await request(pathRule)).data).toEqual({ length: 5, alphabet: 'alphanumeric' });
+    expect((await request(pathRule, { method: 'PUT', body: { length: 2, alphabet: 'digits' } })).response.status).toBe(400);
     expect((await request(settings, { method: 'PUT', body: { hostname: null } })).response.status).toBe(200);
     const versionOne = await upload(v1);
     const versionTwo = await upload(v2);
@@ -615,7 +618,8 @@ test.skipIf(!enabled)('unified publishing uses stable paths, eligible versions a
     const first = await submit(versionOne, 'PRODUCTION');
     expect(first.response.status, JSON.stringify(first.data)).toBe(201);
     const initial = (await request(projectPath + '/public-link')).data;
-    expect(initial.path).toMatch(/^[a-f0-9]{6}-[a-f0-9]{6}$/);
+    expect(initial.path).toMatch(/^[a-z0-9]{5}$/);
+    expect(initial.url).toBe(origin + '/' + initial.path + '/');
     expect(initial.version).toBeNull();
     expect((await fetch(initial.url)).status).toBe(404);
 
@@ -662,8 +666,31 @@ test.skipIf(!enabled)('unified publishing uses stable paths, eligible versions a
     expect(direct.bytes).toEqual(v1);
     expect((await withHost(origin + '/__published/api/v1/auth/session', domain)).status).toBe(404);
     expect((await fetch(rename.data.url)).headers.get('content-security-policy')).toContain('sandbox');
+    expect((await request(settings, { method: 'PUT', body: { hostname: null } })).response.ok).toBe(true);
+    const rule = { length: 6, alphabet: 'digits' };
+    const saveRule = (applyToExisting: boolean) => request(pathRule, { method: 'PUT', body: { ...rule, applyToExisting } });
+    expect((await saveRule(false)).data).toEqual({ ...rule, updated: 0 });
+    expect((await request(projectPath + '/public-link')).data.path).toBe(renamed);
+    const fresh = await request('/projects/' + another.id + '/public-link', { method: 'PUT', body: {} });
+    expect(fresh.data.path).toMatch(/^\d{6}$/);
+    const migrated = await saveRule(true);
+    expect(migrated.data.updated).toBeGreaterThanOrEqual(1);
+    const current = (await request(projectPath + '/public-link')).data;
+    expect(current.path).toMatch(/^\d{6}$/);
+    expect(current.url).toBe(origin + '/' + current.path + '/');
+    expect(current.path).not.toBe(fresh.data.path);
+    const deep = await fetch(rename.data.url + 'assets/icon.png?v=1', { redirect: 'manual' });
+    expect(deep.status).toBe(307);
+    expect(deep.headers.get('location')).toBe('/' + current.path + '/assets/icon.png?v=1');
+    const throughOld = await fetch(rename.data.url);
+    expect(throughOld.url).toBe(current.url);
+    expect(throughOld.headers.get('content-security-policy')).toContain('sandbox allow-scripts');
+    expect(Buffer.from(await throughOld.arrayBuffer())).toEqual(v1);
+    expect((await saveRule(true)).data.updated).toBe(0);
+    expect((await request('/projects/' + another.id + '/public-link')).data.path).toBe(fresh.data.path);
     expect((await request(settings, { method: 'PUT', body: { hostname: originalSettings.hostname } })).response.status).toBe(200);
   } finally {
+    await db.systemSetting.deleteMany({ where: { key: 'publishing.path-rule' } });
     await db.$disconnect();
   }
 }, 30000);

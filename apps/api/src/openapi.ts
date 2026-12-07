@@ -12,7 +12,7 @@ import { platformUserUpdate } from './platform-operations.controller.ts';
 import { ssoStartInput } from './sso.controller.ts';
 import { providerRecommendationInput, quotaRequest } from './provider-quota.ts';
 import { deploymentRequest } from './deployments.controller.ts';
-import { publishingDomainInput, publicLinkInput } from './public-sites.controller.ts';
+import { publishingDomainInput, publishingPathRuleInput, publicLinkInput } from './public-sites.controller.ts';
 
 type OpenApiSchema = NonNullable<NonNullable<OpenAPIObject['components']>['schemas']>[string];
 
@@ -40,6 +40,7 @@ const bodySchemas: { method: 'post' | 'patch' | 'put'; path: string; schema: z.Z
   { method: 'post', path: '/projects/{id}/deployments', schema: deploymentRequest },
   { method: 'put', path: '/projects/{id}/public-link', schema: publicLinkInput },
   { method: 'put', path: '/system/publishing-domain', schema: publishingDomainInput },
+  { method: 'put', path: '/system/publishing-path-rule', schema: publishingPathRuleInput },
   { method: 'put', path: '/projects/{id}/github-source', schema: githubSourceInput },
   { method: 'post', path: '/projects/{id}/github-archive', schema: githubArchiveInput },
   { method: 'put', path: backendPath, schema: projectBackendInput },

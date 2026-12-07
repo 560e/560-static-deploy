@@ -4,8 +4,8 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { ManifestV1 } from '@560/validation';
 import type { ApiContext } from './context.ts';
-import { consoleSitePrefix, publicRange, publicSiteMount, publicSiteRequest, selectPublicFile } from './public-sites-routing.ts';
-import { activePublicPath, latestPublicRelease, publishedPathState, publishingDomain } from './public-sites.ts';
+import { ingressSitePrefix, publicRange, publicSiteMount, publicSiteRequest, selectPublicFile } from './public-sites-routing.ts';
+import { activePublicPath, consolePublicMount, latestPublicRelease, publishedPathState, publishingDomain } from './public-sites.ts';
 
 const media: Record<string, string> = {
   html: 'text/html; charset=utf-8', htm: 'text/html; charset=utf-8', css: 'text/css; charset=utf-8',
@@ -35,9 +35,9 @@ function notFound(response: Response) {
   response.status(404).type('text/plain').send('发布地址或文件不存在');
 }
 
-function siteLocation(route: NonNullable<ReturnType<typeof publicSiteRequest>>, slug: string, directory: boolean) {
+function siteLocation(route: NonNullable<ReturnType<typeof publicSiteRequest>>, slug: string, directory: boolean, mount = route.mount) {
   const file = route.file.split('/').map(segment => encodeURIComponent(segment)).join('/');
-  return route.mount + slug + '/' + file + (file && directory ? '/' : '') + route.search;
+  return mount + slug + '/' + file + (file && directory ? '/' : '') + route.search;
 }
 
 async function* slice(stream: Readable, start: number, end: number) {
@@ -57,7 +57,7 @@ export function publishedSiteMiddleware(ctx: ApiContext) {
     const raw = request.originalUrl;
     const mount = publicSiteMount(request.path);
     if (!mount) return next();
-    const sandbox = mount === consoleSitePrefix;
+    const sandbox = mount !== ingressSitePrefix;
     siteHeaders(response, sandbox);
 
     try {
@@ -92,7 +92,8 @@ export function publishedSiteMiddleware(ctx: ApiContext) {
       if (path.state === publishedPathState.redirect) {
         const current = await activePublicPath(ctx.db, id);
         if (!current || current === route.slug) return notFound(response);
-        response.set('Location', siteLocation(route, current, route.directory)).status(307).end();
+        const canonicalMount = sandbox ? consolePublicMount(current) : '/';
+        response.set('Location', siteLocation(route, current, route.directory, canonicalMount)).status(307).end();
         return;
       }
 

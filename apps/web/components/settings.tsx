@@ -7,7 +7,7 @@ import { useEffect, type ReactNode } from "react";
 import { api, useResource } from "../lib/api";
 import { canAdmin, formatBytes, roleNames, type Stats, type Workspace } from "../lib/models";
 import { AccountQuotaPanel, AuditLogPanel, ProjectReportsPanel, ServiceStatusPanel } from "./admin-operations";
-import { PublishingDomainPanel } from "./publishing-links";
+import { PublishingDomainPanel, PublishingPathRulePanel } from "./publishing-links";
 import { SsoAccountPanel } from "./sso";
 import { Go, Header, Loading, Problem, SectionHead } from "./ui";
 
@@ -15,7 +15,7 @@ const settingsSections = [
   { key: "workspace", href: "/settings", label: "账户与工作空间", description: "查看当前工作空间、资源用量和五六零账号绑定。", icon: Building2 },
   { key: "account", href: "/settings/account", label: "账号设置", description: "管理自己的登录用户名和密码。", icon: CircleUserRound },
   { key: "appearance", href: "/settings/appearance", label: "外观", description: "调整主题颜色和显示模式。", icon: Palette },
-  { key: "site", href: "/settings/site", label: "站点与域名", description: "管理站点品牌和统一发布域名。", icon: Globe2 },
+  { key: "site", href: "/settings/site", label: "站点与域名", description: "管理站点品牌、统一发布域名和短码规则。", icon: Globe2 },
   { key: "service", href: "/settings/service-status", label: "服务状态", description: "检查数据库、Redis 和发布 Worker 的连接。", icon: Activity },
   { key: "quota", href: "/settings/quota", label: "托管账户配额", description: "查看或登记托管账户的配额和使用量。", icon: Gauge },
   { key: "reports", href: "/settings/reports", label: "项目举报", description: "查看举报并记录处理结果。", icon: ShieldCheck },
@@ -79,7 +79,7 @@ export function Settings({ pathname, workspace, appearance, siteSettings, accoun
     workspace: <WorkspaceSettings workspace={workspace} />,
     account: accountSettings,
     appearance,
-    site: <>{siteSettings}<PublishingDomainPanel workspace={workspace} /></>,
+    site: <>{siteSettings}<PublishingDomainPanel workspace={workspace} /><PublishingPathRulePanel workspace={workspace} /></>,
     service: <ServiceStatusPanel workspaceId={workspace.id} />,
     quota: <AccountQuotaPanel key={workspace.id} workspaceId={workspace.id} />,
     reports: <ProjectReportsPanel key={workspace.id} workspaceId={workspace.id} />,

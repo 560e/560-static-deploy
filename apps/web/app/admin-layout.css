@@ -113,6 +113,9 @@
 .settings-domain { container-type: inline-size; }
 .settings-domain-form { display: grid; grid-template-columns: minmax(0, 38rem) auto; justify-content: start; gap: 8px; align-items: end; }
 .settings-domain-form > :is(.field-help, .notice) { grid-column: 1 / -1; }
+.publishing-rule-fields { display: flex; flex-wrap: wrap; gap: 8px 12px; }
+.publishing-rule-fields > :first-child { width: 7rem; }
+.publishing-rule-fields > :last-child { width: min(12rem, 100%); }
 
 .site-settings-panel { container-type: inline-size; }
 .site-settings-panel .field-group { background: transparent; }

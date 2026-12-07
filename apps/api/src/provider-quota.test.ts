@@ -56,6 +56,7 @@ test('a full administrator-observed project quota prevents creating a deployment
   const create = vi.fn();
   const accountId = 'account';
   const tx = {
+    $executeRaw: vi.fn().mockResolvedValue(0),
     $queryRaw: vi.fn().mockResolvedValueOnce([{ id: 'project', archivedAt: null }]).mockResolvedValueOnce([]),
     deploymentBatch: { findUnique: vi.fn().mockResolvedValue(null), create },
     projectVersion: { findFirst: vi.fn().mockResolvedValue({ artifact: { fileCount: 1, totalBytes: 20, manifest: { files: [{ size: 20 }] } } }) },

@@ -11,7 +11,7 @@ import { ApiError, missing, page, pageQuery, paginated, parse, slug, uuid } from
 import { accountIn, projectIn } from './project-accounts.controller.ts';
 import { adminUsageMetric, projectCapacity, quotaReadings } from './provider-quota.ts';
 import { publicSitePath } from './public-sites-routing.ts';
-import { activePublicPath, reservePublicPath } from './public-sites.ts';
+import { activePublicPath, lockPublicPathRule, reservePublicPath } from './public-sites.ts';
 
 const modes = z.enum(['PRODUCTION', 'PREVIEW']);
 export const deploymentRequest = z.object({
@@ -43,6 +43,7 @@ onCreated?: (tx: Prisma.TransactionClient, batchId: string) => Promise<void>) {
   const releaseFingerprint = publicationFingerprint(versionId, targetIds, rollback ? 'ROLLBACK' : mode);
   const fingerprint = publicPath ? createHash('sha256').update(JSON.stringify([releaseFingerprint, publicPath])).digest('hex') : releaseFingerprint;
   return ctx.db.$transaction(async tx => {
+    if (mode === 'PRODUCTION') await lockPublicPathRule(tx);
     const projectRows = await tx.$queryRaw<{ id: string; archivedAt: Date | null }[]>(Prisma.sql`SELECT id, "archivedAt" FROM projects WHERE id = CAST(${projectId} AS uuid) AND "deletedAt" IS NULL FOR UPDATE`);
     const project = projectRows[0];
     if (!project) throw missing();

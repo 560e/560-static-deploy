@@ -10,6 +10,12 @@ describe('public site routing', () => {
   });
 
   test('dispatches the exact console mount or a known public hostname', () => {
+    expect(publicSiteRequest('/k7a9m/docs/?q=1', 'fb.example.com')).toMatchObject({
+      slug: 'k7a9m', file: 'docs', mount: '/', sandbox: true, search: '?q=1', directory: true,
+    });
+    for (const path of ['/api/v1', '/team/', '/accounts/', '/developer/', '/projects/', '/settings/', '/platform/', '/k7a9m/%2fsecret']) {
+      expect(publicSiteRequest(path, 'fb.example.com')).toBeNull();
+    }
     expect(publicSiteRequest('/p/a8f3-k2m7/?q=1', 'fb.example.com', 'demo.example.com')).toMatchObject({
       slug: 'a8f3-k2m7', file: '', mount: '/p/', sandbox: true, search: '?q=1', directory: true,
     });

@@ -6,6 +6,36 @@ const requiresServices = !process.env.TEST_DATABASE_URL || !process.env.TEST_RED
 const settingsPath = '/api/v1/system/site-settings';
 const admin = { email: 'integration-admin@deploy.test', password: 'integration-only-strong-password' };
 
+test('uploads both branding images through the real Web proxy and reloads them', async ({ page, baseURL }) => {
+  test.skip(requiresServices, 'Requires isolated PostgreSQL and Redis');
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=', 'base64');
+  const headers = { Origin: baseURL! };
+  expect((await page.request.post('/api/v1/auth/login', { headers, data: admin })).status()).toBe(201);
+  await page.goto('/settings/site');
+  try {
+    for (const [kind, label] of [['logo', '站点 Logo'], ['icon', '站点图标']]) {
+      const group = page.getByRole('group', { name: label, exact: true });
+      const saved = page.waitForResponse(response => new URL(response.url()).pathname === `${settingsPath}/assets/${kind}` && response.request().method() === 'PUT', { timeout: 5000 });
+      await group.getByLabel('选择并保存').setInputFiles({ name: 'brand.png', mimeType: 'image/png', buffer: png });
+      const response = await saved;
+      expect(response.status(), await response.text()).toBe(200);
+      await expect(group.getByRole('status')).toContainText('已更新');
+    }
+    await page.reload();
+    const logo = page.locator('.sidebar .brand-logo');
+    const icon = page.locator('head link[rel="icon"]');
+    await expect(logo).toHaveAttribute('src', /\/assets\/logo\?v=[a-f0-9]{64}$/);
+    await expect(icon).toHaveAttribute('href', /\/assets\/icon\?v=[a-f0-9]{64}$/);
+    for (const url of [await logo.getAttribute('src'), await icon.getAttribute('href')]) {
+      const image = await page.request.get(url!);
+      expect(image.status()).toBe(200);
+      expect(await image.body()).toEqual(png);
+    }
+  } finally {
+    for (const kind of ['logo', 'icon']) await page.request.delete(`${settingsPath}/assets/${kind}`, { headers });
+  }
+});
+
 test('platform site settings are saved and update the workbench, login, and browser title', async ({ page, browser, baseURL }) => {
   test.skip(requiresServices, 'Requires isolated PostgreSQL and Redis');
   const originalResponse = await page.request.get(settingsPath);
@@ -101,6 +131,7 @@ test('site logo and favicon can be previewed, uploaded independently and removed
   const logoUrl = settingsPath + '/assets/logo?v=logo-fixture';
   const replacedLogoUrl = settingsPath + '/assets/logo?v=replacement-fixture';
   const iconUrl = settingsPath + '/assets/icon?v=icon-fixture';
+  let rejectLogoOnce = true;
   let settings: { title: string; subtitle: string; copyrightText: string; logoUrl?: string; iconUrl?: string } = {
     title: '站点图片验收', subtitle: 'Static Deploy', copyrightText: '',
   };
@@ -130,6 +161,10 @@ test('site logo and favicon can be previewed, uploaded independently and removed
     if (request.method() === 'PUT') {
       expect(request.headers()['content-type']).toBe('application/octet-stream');
       expect(request.postDataBuffer()).toEqual(png);
+      if (kind === 'logo' && rejectLogoOnce) {
+        rejectLogoOnce = false;
+        return route.fulfill({ status: 503, json: { message: '暂时无法保存图片' } });
+      }
       const nextLogoUrl = settings.logoUrl ? replacedLogoUrl : logoUrl;
       settings = { ...settings, [key]: kind === 'logo' ? nextLogoUrl : iconUrl };
     } else if (request.method() === 'DELETE') {
@@ -141,19 +176,18 @@ test('site logo and favicon can be previewed, uploaded independently and removed
   await page.goto('/settings/site');
   const logo = page.getByRole('group', { name: '站点 Logo', exact: true });
   const icon = page.getByRole('group', { name: '站点图标', exact: true });
-  await logo.getByLabel('选择文件').setInputFiles({ name: 'invalid.txt', mimeType: 'text/plain', buffer: Buffer.from('rejected') });
+  await logo.getByLabel('选择并保存').setInputFiles({ name: 'invalid.txt', mimeType: 'text/plain', buffer: Buffer.from('rejected') });
   await expect(logo.getByRole('alert')).toContainText('PNG');
-  await logo.getByLabel('选择文件').setInputFiles(fixture);
+  await logo.getByLabel('选择并保存').setInputFiles(fixture);
   await expect(logo.getByRole('img')).toHaveAttribute('src', /^blob:/);
-  await logo.getByRole('button', { name: '上传 Logo' }).click();
+  await expect(logo.getByRole('alert')).toContainText('暂时无法保存图片');
+  await logo.getByRole('button', { name: '重试保存' }).click();
   await expect(page.locator('.sidebar .brand-logo')).toHaveAttribute('src', logoUrl);
 
-  await icon.getByLabel('选择文件').setInputFiles(fixture);
-  await icon.getByRole('button', { name: '上传图标' }).click();
+  await icon.getByLabel('选择并保存').setInputFiles(fixture);
   await expect(page.locator('head link[rel="icon"]')).toHaveAttribute('href', iconUrl);
   await expect(page.locator('.sidebar .brand-logo')).toHaveAttribute('src', logoUrl);
-  await logo.getByLabel('选择文件').setInputFiles(fixture);
-  await logo.getByRole('button', { name: '更换 Logo' }).click();
+  await logo.getByLabel('选择并保存').setInputFiles(fixture);
   await expect(page.locator('.sidebar .brand-logo')).toHaveAttribute('src', replacedLogoUrl);
   await page.getByLabel('站点标题').fill('站点外观已保存');
   await page.getByRole('button', { name: '保存站点设置' }).click();

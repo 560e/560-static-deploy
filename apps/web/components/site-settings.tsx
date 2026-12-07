@@ -102,22 +102,24 @@ function SiteAssetSettings({ kind, url, onSaved }: { kind: "logo" | "icon"; url?
       setError("请选择非空且不超过 " + limit + " 的图片。");
     } else {
       setDraft({ file, preview: URL.createObjectURL(file) });
+      void save(file);
       return;
     }
     if (input.current) input.current.value = "";
   }
 
-  async function save(method: "PUT" | "DELETE") {
-    if (busy || (method === "PUT" && !draft)) return;
-    setBusy(method === "PUT" ? "upload" : "remove");
+  async function save(file?: File) {
+    if (busy) return;
+    const method = file ? "PUT" : "DELETE";
+    setBusy(file ? "upload" : "remove");
     setError("");
     setNotice("");
     try {
-      const result = await api<SiteSettings>(path, undefined, { method, body: method === "PUT" ? draft?.file : undefined });
+      const result = await api<SiteSettings>(path, undefined, { method, body: file, signal: AbortSignal.timeout(30_000) });
       await onSaved(icon ? { iconUrl: result.iconUrl } : { logoUrl: result.logoUrl });
       setDraft(undefined);
       if (input.current) input.current.value = "";
-      setNotice(label + (method === "PUT" ? "已更新。" : "已移除。"));
+      setNotice(label + (file ? "已更新。" : "已移除。"));
     } catch (failure) {
       setError(errorText(failure));
     } finally {
@@ -134,14 +136,12 @@ function SiteAssetSettings({ kind, url, onSaved }: { kind: "logo" | "icon"; url?
     </div>
     <div className="inline-actions site-asset-actions">
       <label className="button secondary compact site-asset-picker">
-        <Upload size={13} aria-hidden="true" /><span>选择文件</span>
-        <input ref={input} aria-label="选择文件" aria-describedby={helpId} type="file" disabled={Boolean(busy)}
+        <Upload size={13} aria-hidden="true" /><span>{busy === "upload" ? "正在保存…" : "选择并保存"}</span>
+        <input ref={input} aria-label="选择并保存" aria-describedby={helpId} type="file" disabled={Boolean(busy)}
           accept={".png,.jpg,.jpeg,.webp" + (icon ? ",.ico" : "")} onChange={event => choose(event.currentTarget.files?.[0])} />
       </label>
-      <Button type="button" size="compact" disabled={Boolean(busy) || !draft} onClick={() => void save("PUT")}>
-        {busy === "upload" ? "正在上传…" : (url ? "更换" : "上传") + actionName}
-      </Button>
-      {url && <Button type="button" size="compact" variant="ghost" disabled={Boolean(busy)} onClick={() => void save("DELETE")}>
+      {draft && !busy && <Button type="button" size="compact" onClick={() => void save(draft.file)}>重试保存</Button>}
+      {url && <Button type="button" size="compact" variant="ghost" disabled={Boolean(busy)} onClick={() => void save()}>
         {busy === "remove" ? "正在移除…" : "移除" + actionName}
       </Button>}
     </div>

@@ -5,6 +5,7 @@ import { releaseRecordsPath } from "./workspace-tabs";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, ArrowRight, Check, CheckCircle2, Folder, Globe2, Rocket, UploadCloud } from "lucide-react";
 import { type FormEvent, useCallback, useRef, useState } from "react";
+import { isRootPublicSegment } from "../../../packages/validation/src/public-site-path";
 import { api, ApiError, createVersion, errorText, items, uploadAsset, type UploadCheckpoint, useResource } from "../lib/api";
 import { canWrite, formatBytes, providerNames, type Account, type Batch, type Project, type Provider, type Routing, type Target, type Version, type Workspace } from "../lib/models";
 import { ProviderRecommendations } from "./provider-recommendations";
@@ -54,6 +55,7 @@ export function ReleaseWizard({ workspace, projectId, versionId }: { workspace: 
   const unifiedLink = useUnifiedPublicLink(id, existing?.id);
   const loadPublishingDomain = useCallback((signal: AbortSignal) => api<PublishingDomain>("/system/publishing-domain", id, { signal }), [id]);
   const publishingDomain = useResource(["publishing-domain", id], loadPublishingDomain);
+  const pathPrefix = publicPath && !publishingDomain.data?.hostname && !isRootPublicSegment(publicPath) ? "p/" : "";
   const loadVersions = useCallback((signal: AbortSignal) => existing ? items<Version>("/projects/" + existing.id + "/versions", id, signal) : Promise.resolve([]), [existing, id]);
   const available = useResource(["release-versions", id, existing?.id ?? ""], loadVersions);
   const loadTargets = useCallback((signal: AbortSignal) => existing ? items<Target>("/projects/" + existing.id + "/targets", id, signal) : Promise.resolve([]), [existing, id]);
@@ -192,7 +194,7 @@ export function ReleaseWizard({ workspace, projectId, versionId }: { workspace: 
               </div> : <Field label="发布路径（选填）" help="留空自动生成，后续可在项目域名页修改。">
                 <input value={publicPath} onChange={event => setPublicPath(event.target.value.toLowerCase())} maxLength={48}
                   pattern={publicPathPattern} placeholder="例如 lighthouse" spellCheck={false} autoComplete="off" disabled={Boolean(busy) || frozen} />
-                {publishingDomain.data?.baseUrl && <small>{publishingDomain.data.baseUrl}{publicPath || "随机路径"}/</small>}
+                {publishingDomain.data?.baseUrl && <small>{publishingDomain.data.baseUrl}{pathPrefix}{publicPath || "随机短码"}/</small>}
               </Field>)}
               {mode === "PREVIEW" && <Problem message={knownTargets.error} retry={knownTargets.reload} />}
               <fieldset className="field-group" disabled={Boolean(busy) || frozen}>
