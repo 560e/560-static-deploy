@@ -8,7 +8,7 @@ import { api, ApiError, errorText, useResource } from "../lib/api";
 import { Button } from "./button";
 import { Field, Loading, Problem, SectionHead } from "./ui";
 
-type SsoStart = { mode: "LOGIN" } | { mode: "LINK"; password: string };
+type SsoStart = { mode: "LOGIN" } | { mode: "LINK"; password: string; returnTo?: "/settings/wechat" };
 type SsoMode = SsoStart["mode"];
 type SsoStatus = { enabled: boolean; linked: boolean };
 
@@ -81,25 +81,43 @@ export function useSso(mode: SsoMode) {
   return { status, starting, pendingScan, problem: problem ?? callbackProblem(mode, result), start };
 }
 
-type SsoSettings = { configured: boolean; enabled: boolean };
+type SsoSettings = { configured: boolean; enabled: boolean; issuer: string; clientId: string; provider: string; callback: string; secretConfigured: boolean };
 
 export function SsoSettingsPanel() {
   const client = useQueryClient();
   const path = ssoPath + "/settings";
   const { data, error, loading, reload } = useResource(["sso-settings"], signal => api<SsoSettings>(path, undefined, { signal }));
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<"configuration" | "toggle">();
   const [problem, setProblem] = useState("");
   const [notice, setNotice] = useState("");
 
   async function toggle(enabled: boolean) {
-    setProblem(""); setNotice(""); setBusy(true);
+    setProblem(""); setNotice(""); setBusy("toggle");
     try {
-      const saved = await api<SsoSettings>(path, undefined, { method: "PUT", body: { enabled } });
-      client.setQueryData(["sso-settings"], saved);
+      const saved = await api<Pick<SsoSettings, "configured" | "enabled">>(path, undefined, { method: "PUT", body: { enabled } });
+      client.setQueryData<SsoSettings>(["sso-settings"], current => current && { ...current, ...saved });
       void client.invalidateQueries({ queryKey: ["sso"] });
       setNotice(saved.enabled ? "微信扫码登录已开启。" : "微信扫码登录已关闭。");
     } catch (failure) { setProblem(errorText(failure)); }
-    finally { setBusy(false); }
+    finally { setBusy(undefined); }
+  }
+
+  async function saveConfiguration(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const values = new FormData(form);
+    const secret = String(values.get("clientSecret") ?? "");
+    setProblem(""); setNotice(""); setBusy("configuration");
+    try {
+      const saved = await api<SsoSettings>(path + "/config", undefined, { method: "PUT", body: {
+        issuer: data?.issuer, clientId: String(values.get("clientId")), provider: String(values.get("provider")), ...(secret && { clientSecret: secret }),
+      } });
+      form.reset();
+      client.setQueryData(["sso-settings"], saved);
+      void client.invalidateQueries({ queryKey: ["sso"] });
+      setNotice("微信登录配置已保存。");
+    } catch (failure) { setProblem(errorText(failure)); }
+    finally { setBusy(undefined); }
   }
 
   return <section className="panel form-panel" aria-label="微信扫码登录设置">
@@ -107,18 +125,30 @@ export function SsoSettingsPanel() {
     <Problem message={error ?? problem} retry={error ? reload : undefined} />
     {data ? <div className="stack">
       <p>{!data.configured ? "五六零 SSO 客户端尚未配置。" : data.enabled ? "当前已开启扫码登录和微信绑定。" : "当前使用工作台账号和密码登录。"}</p>
-      <div className="inline-actions"><Button type="button" disabled={!data.configured || busy} onClick={() => void toggle(!data.enabled)}>
-        {busy ? "正在保存…" : data.enabled ? "关闭扫码登录" : "开启扫码登录"}
+      <div className="inline-actions"><Button type="button" disabled={!data.configured || Boolean(busy)} onClick={() => void toggle(!data.enabled)}>
+        {busy === "toggle" ? "正在保存…" : data.enabled ? "关闭扫码登录" : "开启扫码登录"}
       </Button></div>
+      <form className="stack sso-configuration" key={`${data.clientId}:${data.provider}:${data.secretConfigured}`} onSubmit={saveConfiguration}>
+        <div className="page-columns equal-columns">
+          <Field label="五六零 SSO 地址"><input value={data.issuer ?? ""} readOnly /></Field>
+          <Field label="微信提供方"><input name="provider" defaultValue={data.provider ?? ""} required maxLength={80} autoComplete="off" spellCheck={false} disabled={Boolean(busy)} /></Field>
+          <Field label="客户端 ID"><input name="clientId" defaultValue={data.clientId ?? ""} required maxLength={160} autoComplete="off" spellCheck={false} disabled={Boolean(busy)} /></Field>
+          <Field label="客户端密钥" help={data.secretConfigured ? "密钥已配置。留空沿用，更换客户端时请填写新密钥。" : "填写五六零 SSO 分配的客户端密钥。"}>
+            <input type="password" name="clientSecret" autoComplete="new-password" maxLength={512} required={!data.secretConfigured} disabled={Boolean(busy)} />
+          </Field>
+        </div>
+        <Field label="登录回调地址" help="在五六零账号中心的客户端中登记此地址。"><input value={data.callback ?? ""} readOnly /></Field>
+        <div className="form-actions"><Button type="submit" variant="primary" disabled={Boolean(busy)}>{busy === "configuration" ? "正在保存…" : "保存微信登录配置"}</Button></div>
+      </form>
       {notice && <div className="notice good" role="status">{notice}</div>}
     </div> : loading && <Loading />}
   </section>;
 }
 
-export function SsoAccountPanel() {
+export function SsoAccountPanel({ returnTo }: { returnTo?: "/settings/wechat" } = {}) {
   const sso = useSso("LINK");
   const { enabled, linked } = sso.status.data ?? {};
-  if (!enabled && !sso.problem) return null;
+  if (!returnTo && !enabled && !sso.problem) return null;
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -126,12 +156,13 @@ export function SsoAccountPanel() {
     const password = new FormData(form).get("password");
     if (typeof password !== "string" || !password) return;
     form.reset();
-    void sso.start({ mode: "LINK", password });
+    void sso.start({ mode: "LINK", password, ...(returnTo && { returnTo }) });
   }
 
   return <section className="panel form-panel" aria-label="五六零账号">
     <SectionHead title="五六零账号" description="绑定微信公众号后，可以用微信扫码登录此工作台。" action={<QrCode size={20} aria-hidden="true" />} />
     <Problem message={sso.problem} />
+    {returnTo && !enabled && (sso.status.loading ? <Loading /> : <p className="muted">当前未开启微信扫码登录。</p>)}
     {enabled && (linked ? <div className="notice good" role="status">已绑定，可以使用微信扫码登录。</div> :
       <form className="stack" method="post" onSubmit={submit}>
         <Field label="当前密码" help="验证工作台密码后，前往五六零使用微信扫码授权。">

@@ -1,11 +1,14 @@
-import { Body, Controller, Get, Inject, Patch, Req, Res } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Inject, Patch, Put, Req, Res } from '@nestjs/common';
+import { ApiBody, ApiConsumes, ApiCookieAuth } from '@nestjs/swagger';
 import { Prisma } from '@560/database';
 import { passwordHash, passwordMatches } from '@560/security';
 import type { Request, Response } from 'express';
 import { z } from 'zod';
 import { loginNamePattern } from '../../../packages/security/src/login-name.ts';
-import { ApiError, parse, safePassword } from './common.ts';
+import { avatarPath } from '../../../packages/account-profile.ts';
+import { ApiError, missing, parse, safePassword } from './common.ts';
 import { APP, ApiContext } from './context.ts';
+import { readImageAsset } from './image-assets.ts';
 
 export const accountUsernameInput = z.strictObject({ username: z.string().trim().regex(loginNamePattern).toLowerCase() });
 export const accountPasswordInput = z.strictObject({ currentPassword: z.string().min(1).max(128), newPassword: safePassword });
@@ -29,6 +32,49 @@ export class AccountSettingsController {
   async read(@Req() request: Request) {
     const { user } = await this.currentAccount(request);
     return { email: user.email, username: user.username };
+  }
+
+  private async avatarOwner(request: Request) {
+    const actor = await this.ctx.authenticate(request);
+    if (!actor.sessionId) throw new ApiError(403, 'FORBIDDEN', '请登录工作台后管理个人头像');
+    return actor;
+  }
+
+  @Get('avatar')
+  async readAvatar(@Req() request: Request, @Res() response: Response) {
+    const actor = await this.avatarOwner(request);
+    const avatar = await this.ctx.db.userAvatar.findUnique({ where: { userId: actor.user.id } });
+    if (!avatar) throw missing();
+    response.set({ 'Content-Type': avatar.contentType, 'Content-Length': String(avatar.bytes.byteLength),
+      'Content-Security-Policy': "default-src 'none'; sandbox" });
+    response.end(Buffer.from(avatar.bytes));
+  }
+
+  @Put('avatar')
+  @ApiCookieAuth()
+  @ApiConsumes('application/octet-stream')
+  @ApiBody({ schema: { type: 'string', format: 'binary' } })
+  async saveAvatar(@Req() request: Request) {
+    const actor = await this.avatarOwner(request);
+    await this.ctx.throttle('user-avatar:' + actor.user.id, 20, 60);
+    const data = await readImageAsset(request, 'avatar');
+    const userId = actor.user.id;
+    await this.ctx.db.$transaction(async tx => {
+      await tx.userAvatar.upsert({ where: { userId }, create: { userId, ...data }, update: data });
+      await this.ctx.audit(actor, request, 'account.avatar.update', userId, tx);
+    });
+    return { avatarUrl: '/api/v1' + avatarPath + '?v=' + data.revision };
+  }
+
+  @Delete('avatar')
+  async removeAvatar(@Req() request: Request) {
+    const actor = await this.avatarOwner(request);
+    const userId = actor.user.id;
+    await this.ctx.db.$transaction(async tx => {
+      const removed = await tx.userAvatar.deleteMany({ where: { userId } });
+      if (removed.count) await this.ctx.audit(actor, request, 'account.avatar.remove', userId, tx);
+    });
+    return { avatarUrl: null };
   }
 
   @Patch('username')

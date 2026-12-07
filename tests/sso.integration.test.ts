@@ -107,8 +107,8 @@ function browserCookie(response: Response, name?: string) {
   return cookie!.split(';')[0];
 }
 
-async function begin(mode: 'LOGIN' | 'LINK', cookie?: string, token?: TokenFixture) {
-  const body = mode === 'LINK' ? { mode, password } : { mode };
+async function begin(mode: 'LOGIN' | 'LINK', cookie?: string, token?: TokenFixture, returnTo?: '/settings/wechat') {
+  const body = mode === 'LINK' ? { mode, password, returnTo } : { mode };
   const response = await request('/auth/sso/start', { body, cookie });
   expect(response.status).toBe(200);
   const { authorizationUrl } = await response.json();
@@ -232,8 +232,8 @@ test.skipIf(!enabled)('only a verified identity linked by the current password a
     expectRedirect(await request(wrongSession.path, { cookie: otherSession + '; ' + wrongSession.flowCookie }), '/settings?sso=failed');
     await assertLinkStatus(false);
 
-    const link = await begin('LINK', cookie);
-    expectRedirect(await request(link.path, { cookie: cookie + '; ' + link.flowCookie }), '/settings?sso=linked');
+    const link = await begin('LINK', cookie, undefined, '/settings/wechat');
+    expectRedirect(await request(link.path, { cookie: cookie + '; ' + link.flowCookie }), '/settings/wechat?sso=linked');
     await assertLinkStatus(true);
 
     const replayExchanges = exchanges;
@@ -343,6 +343,45 @@ test.skipIf(!enabled)('only a platform administrator can switch scan login off a
     await db.auditLog.deleteMany({ where: { userId: { in: ids } } });
     await db.userSession.deleteMany({ where: { user: users } });
     await db.user.deleteMany({ where: users });
+    await db.$disconnect();
+  }
+});
+
+test.skipIf(!enabled)('platform administrators can save trusted SSO configuration without exposing the secret', async () => {
+  const db = createDatabase(database);
+  const passwordDigest = await passwordHash(password);
+  const users = await Promise.all([true, false].map(globalAdmin => db.user.create({ data: {
+    email: 'config-' + globalAdmin + '-' + email, name: 'SSO configuration test', passwordHash: passwordDigest, globalAdmin,
+  } })));
+  try {
+    const [admin, member] = await Promise.all(users.map(async user => browserCookie(await request('/auth/login', { body: { email: user.email, password } }), sessionCookie)));
+    const path = '/auth/sso/settings/config';
+    const value = { issuer, clientId, provider: 'updated-wechat-provider', clientSecret: 'updated-fixture-secret' };
+    const save = (body: unknown, cookie = admin) => request(path, { method: 'PUT', body, cookie });
+    expect((await save(value, member)).status).toBe(403);
+    expect((await save({ ...value, issuer: 'https://other.example.test' })).status).toBe(400);
+    expect((await save({ issuer, clientId: 'other-client', provider })).status).toBe(400);
+    const outstanding = await begin('LOGIN');
+    expect((await save(value)).status).toBe(200);
+    const settings = await (await request('/auth/sso/settings', { cookie: admin })).json();
+    expect(settings).toMatchObject({ configured: true, enabled: true, issuer, clientId, provider: value.provider, callback: redirectUri, secretConfigured: true });
+    expect(JSON.stringify(settings)).not.toContain(value.clientSecret);
+    const stored = await db.systemSetting.findUnique({ where: { key: 'auth.sso.config' } });
+    expect(stored?.value).toHaveProperty('ciphertext');
+    expect(JSON.stringify(stored?.value)).not.toContain(value.clientSecret);
+    const exchangesBefore = exchanges;
+    expectRedirect(await request(outstanding.path, { cookie: outstanding.flowCookie }), '/?sso=failed');
+    expect(exchanges).toBe(exchangesBefore);
+    const start = await request('/auth/sso/start', { body: { mode: 'LOGIN' } });
+    expect(start.status).toBe(200);
+    expect(new URL((await start.json()).authorizationUrl).searchParams.get('provider_hint')).toBe(value.provider);
+    expect((await save({ issuer, clientId, provider })).status).toBe(200);
+  } finally {
+    await db.systemSetting.deleteMany({ where: { key: 'auth.sso.config' } });
+    const userId = { in: users.map(user => user.id) };
+    await db.auditLog.deleteMany({ where: { userId } });
+    await db.userSession.deleteMany({ where: { userId } });
+    await db.user.deleteMany({ where: { id: userId } });
     await db.$disconnect();
   }
 });

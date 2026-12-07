@@ -2,45 +2,55 @@ import { Body, Controller, Get, HttpCode, Inject, Post, Put, Req, Res } from '@n
 import type { Request, Response } from 'express';
 import * as openid from 'openid-client';
 import { z } from 'zod';
-import { opaqueToken, passwordMatches, tokenHash } from '@560/security';
+import { opaqueToken, passwordMatches, tokenHash, type Sealed } from '@560/security';
 import type { Prisma } from '@560/database';
 import { ApiError, loginInput, parse } from './common.ts';
 import { APP, ApiContext, readCookie } from './context.ts';
-import { discoverSso, ssoCallbackPath, ssoSettings } from './sso-oidc.ts';
+import { ssoConfigContext, ssoConfigKey } from '../../../packages/security/src/sso-credential.ts';
+import { deploymentSsoSettings, discoverSso, ssoCallbackPath, ssoProviderPattern, ssoSettings, type SsoSettings } from './sso-oidc.ts';
 
 export const ssoStartInput = z.discriminatedUnion('mode', [
   z.strictObject({ mode: z.literal('LOGIN') }),
-  z.strictObject({ mode: z.literal('LINK'), password: z.string().min(1).max(128) }),
+  z.strictObject({ mode: z.literal('LINK'), password: z.string().min(1).max(128), returnTo: z.literal('/settings/wechat').optional() }),
 ]);
 
 type Binding = { userId: string; sessionId: string };
-type Flow = { verifier: string; nonce: string; binding?: Binding };
+type Flow = { verifier: string; nonce: string; binding?: Binding; revision?: string; returnTo?: '/settings/wechat' };
 const flowTtl = 720;
 const bindingTtl = 300;
 const flowTokenPattern = /^[A-Za-z0-9_-]{43}$/;
 const takeFlow = "local v = redis.call('GET', KEYS[1]); if v then redis.call('DEL', KEYS[1]) end; return v";
 const flowKey = (state: string, browser: string) => 'deploy560:sso-flow:' + tokenHash(state + ':' + browser);
-const bindingKey = (issuer: string, state: string, browser: string) => 'deploy560:sso-binding:' + tokenHash(issuer + ':' + state + ':' + browser);
+const bindingKey = (revision: string, state: string, browser: string) => 'deploy560:sso-binding:' + tokenHash(revision + ':' + state + ':' + browser);
 const enabledKey = 'auth.sso.enabled';
 export const ssoToggleInput = z.strictObject({ enabled: z.boolean() });
 export const ssoBindInput = z.strictObject({ scan: z.string().regex(flowTokenPattern), credentials: loginInput });
+export const ssoConfigInput = z.strictObject({
+  issuer: z.string().trim().min(1).max(255), clientId: z.string().trim().min(1).max(160).regex(/^[A-Za-z0-9._~-]+$/),
+  provider: z.string().trim().regex(ssoProviderPattern), clientSecret: z.string().min(1).max(512).regex(/^[^\s\p{Cc}]+$/u).optional(),
+});
+const savedConfig = ssoConfigInput.required();
+type SettingsDatabase = Pick<Prisma.TransactionClient, 'systemSetting'>;
 
 @Controller('auth/sso')
 export class SsoController {
-  private readonly settings;
-  private client?: Promise<openid.Configuration>;
+  private readonly fallback;
+  private client?: { revision: string; pending: Promise<openid.Configuration> };
 
   constructor(@Inject(APP) private readonly ctx: ApiContext) {
-    this.settings = ssoSettings(ctx.publicOrigin);
+    this.fallback = deploymentSsoSettings(ctx.publicOrigin);
   }
 
-  private configuration() {
-    if (!this.settings) throw new ApiError(503, 'SSO_UNAVAILABLE', '工作台尚未配置五六零 SSO');
-    this.client ??= discoverSso(this.settings).catch(() => {
-      this.client = undefined;
-      throw new ApiError(503, 'SSO_UNAVAILABLE', '暂时无法连接五六零 SSO');
-    });
-    return this.client;
+  private configuration(settings: SsoSettings) {
+    const { revision } = settings;
+    if (this.client?.revision !== revision) {
+      const pending = discoverSso(settings).catch(() => {
+        if (this.client?.revision === revision) this.client = undefined;
+        throw new ApiError(503, 'SSO_UNAVAILABLE', '暂时无法连接五六零 SSO');
+      });
+      this.client = { revision, pending };
+    }
+    return this.client.pending;
   }
 
   private flowCookie(state: string, binding = false) {
@@ -52,16 +62,32 @@ export class SsoController {
     return { httpOnly: true, secure: this.ctx.publicOrigin.protocol === 'https:', sameSite: 'lax', path: '/' } as const;
   }
 
-  private async available(db: Pick<Prisma.TransactionClient, 'systemSetting'> = this.ctx.db) {
-    if (!this.settings) return;
-    const setting = await db.systemSetting.findUnique({ where: { key: enabledKey }, select: { value: true } });
-    if (setting?.value !== false) return this.settings;
+  private async options(db: SettingsDatabase = this.ctx.db) {
+    const rows = await db.systemSetting.findMany({ where: { key: { in: [enabledKey, ssoConfigKey] } }, select: { key: true, value: true } });
+    const stored = rows.find(row => row.key === ssoConfigKey);
+    let settings = this.fallback;
+    if (stored) {
+      try {
+        const value = savedConfig.parse(JSON.parse(this.ctx.cipher.open(stored.value as Sealed, ssoConfigContext)));
+        settings = ssoSettings(this.ctx.publicOrigin, value);
+      } catch { settings = undefined; }
+    }
+    return { settings, enabled: Boolean(settings) && rows.find(row => row.key === enabledKey)?.value !== false };
   }
 
-  private async requireAvailable(db?: Pick<Prisma.TransactionClient, 'systemSetting'>) {
-    const settings = await this.available(db);
-    if (!settings) throw new ApiError(503, 'SSO_UNAVAILABLE', '微信扫码登录尚未启用，请使用工作台密码登录');
+  private async requireAvailable(db?: SettingsDatabase, revision?: string) {
+    const { settings, enabled } = await this.options(db);
+    if (!enabled || !settings) throw new ApiError(503, 'SSO_UNAVAILABLE', '微信扫码登录尚未启用，请使用工作台密码登录');
+    if (revision && settings.revision !== revision) throw new ApiError(409, 'SSO_CHANGED', '微信登录配置已更新，请重新扫码');
     return settings;
+  }
+
+  private async settingsResponse(db?: SettingsDatabase) {
+    const { settings, enabled } = await this.options(db);
+    return { configured: Boolean(settings), enabled, secretConfigured: Boolean(settings),
+      issuer: settings?.issuer.origin ?? (process.env.SSO_ISSUER || 'https://auth.560e.com'), clientId: settings?.clientId ?? '',
+      provider: settings?.provider ?? (process.env.SSO_WECHAT_PROVIDER || 'wechat-identity-production'),
+      callback: new URL(ssoCallbackPath, this.ctx.publicOrigin).href };
   }
 
   private async requireAdministrator(request: Request) {
@@ -73,25 +99,48 @@ export class SsoController {
   @Get('settings')
   async readSettings(@Req() request: Request) {
     await this.requireAdministrator(request);
-    return { configured: Boolean(this.settings), enabled: Boolean(await this.available()) };
+    return this.settingsResponse();
+  }
+
+  @Put('settings/config')
+  async updateConfiguration(@Req() request: Request, @Body() body: unknown) {
+    const actor = await this.requireAdministrator(request);
+    const input = parse(ssoConfigInput, body);
+    await this.ctx.throttle('sso-config:' + actor.user.id, 12, 300);
+    return this.ctx.db.$transaction(async tx => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(56003)`;
+      const { settings: current } = await this.options(tx);
+      const clientSecret = input.clientSecret ?? (input.clientId === current?.clientId ? current.clientSecret : undefined);
+      if (!clientSecret) throw new ApiError(400, 'SSO_SECRET_REQUIRED', '请填写此客户端的密钥');
+      const value = { ...input, clientSecret };
+      const settings = ssoSettings(this.ctx.publicOrigin, value);
+      if (!settings) throw new ApiError(400, 'SSO_ISSUER_INVALID', '请使用部署环境指定的五六零 SSO 地址');
+      await this.configuration(settings);
+      const sealed = this.ctx.cipher.seal(JSON.stringify(value), ssoConfigContext);
+      await tx.systemSetting.upsert({ where: { key: ssoConfigKey }, create: { key: ssoConfigKey, value: sealed }, update: { value: sealed } });
+      if (!current) await tx.systemSetting.createMany({ data: { key: enabledKey, value: false }, skipDuplicates: true });
+      await this.ctx.audit(actor, request, 'system.sso.config.update', ssoConfigKey, tx);
+      return this.settingsResponse(tx);
+    }, { timeout: 15_000 });
   }
 
   @Put('settings')
   async updateSettings(@Req() request: Request, @Body() body: unknown) {
     const actor = await this.requireAdministrator(request);
     const { enabled } = parse(ssoToggleInput, body);
-    if (enabled && !this.settings) throw new ApiError(409, 'SSO_NOT_CONFIGURED', '请先配置五六零 SSO 客户端');
+    const { settings } = await this.options();
+    if (enabled && !settings) throw new ApiError(409, 'SSO_NOT_CONFIGURED', '请先配置五六零 SSO 客户端');
     await this.ctx.db.$transaction(async tx => {
       await tx.systemSetting.upsert({ where: { key: enabledKey }, create: { key: enabledKey, value: enabled }, update: { value: enabled } });
       await this.ctx.audit(actor, request, 'system.sso.update', enabledKey, tx);
     });
-    return { configured: Boolean(this.settings), enabled };
+    return { configured: Boolean(settings), enabled };
   }
 
   @Get()
   async status(@Req() request: Request) {
-    const settings = await this.available();
-    if (!settings) return { enabled: false, linked: false };
+    const { settings, enabled } = await this.options();
+    if (!settings || !enabled) return { enabled: false, linked: false };
     try {
       const actor = await this.ctx.authenticate(request);
       if (actor.sessionId) {
@@ -114,10 +163,11 @@ export class SsoController {
     const input = parse(ssoStartInput, body);
     await this.ctx.throttle('sso-start', 600, 60);
     const binding = input.mode === 'LINK' ? await this.authorizeBinding(request, input.password) : undefined;
-    const configuration = await this.configuration();
+    const configuration = await this.configuration(settings);
     const state = openid.randomState();
     const browser = opaqueToken();
-    const flow: Flow = { verifier: openid.randomPKCECodeVerifier(), nonce: openid.randomNonce(), binding };
+    const flow: Flow = { verifier: openid.randomPKCECodeVerifier(), nonce: openid.randomNonce(), binding,
+      revision: settings.revision, ...(input.mode === 'LINK' && { returnTo: input.returnTo }) };
     const authorization = openid.buildAuthorizationUrl(configuration, {
       response_type: 'code', scope: 'openid', redirect_uri: settings.callback,
       provider_hint: settings.provider, state, nonce: flow.nonce,
@@ -138,7 +188,7 @@ export class SsoController {
     if (query >= 0) current.search = request.originalUrl.slice(query);
     const states = current.searchParams.getAll('state');
     const state = states[0];
-    if (!this.settings || current.search.length > 8192 || states.length !== 1 || !flowTokenPattern.test(state)) {
+    if (current.search.length > 8192 || states.length !== 1 || !flowTokenPattern.test(state)) {
       response.redirect(303, '/?sso=failed');
       return;
     }
@@ -158,20 +208,20 @@ export class SsoController {
       }
       response.clearCookie(cookieName, this.cookieOptions);
       const flow = JSON.parse(this.ctx.cipher.open(JSON.parse(saved), key)) as Flow;
-      if (flow.binding) destination = '/settings';
-      await this.requireAvailable();
+      if (flow.binding) destination = flow.returnTo === '/settings/wechat' ? flow.returnTo : '/settings';
+      const settings = await this.requireAvailable(undefined, flow.revision);
       if (current.searchParams.get('error') === 'access_denied') {
         response.redirect(303, destination + '?sso=cancelled');
         return;
       }
-      const tokens = await openid.authorizationCodeGrant(await this.configuration(), current, {
+      const tokens = await openid.authorizationCodeGrant(await this.configuration(settings), current, {
         expectedState: state, expectedNonce: flow.nonce, pkceCodeVerifier: flow.verifier, idTokenExpected: true,
       });
       const claims = tokens.claims();
-      if (claims?.iss !== this.settings.issuer.origin || !claims.sub || claims.sub.length > 255) {
+      if (claims?.iss !== settings.issuer.origin || !claims.sub || claims.sub.length > 255) {
         throw new Error('SSO did not return a usable identity');
       }
-      await this.requireAvailable();
+      await this.requireAvailable(undefined, settings.revision);
       const identityHash = tokenHash(claims.iss + '\0' + claims.sub);
       if (flow.binding) {
         const bound = await this.bind(request, flow.binding, claims.iss, identityHash);
@@ -183,7 +233,7 @@ export class SsoController {
       });
       if (!identity) {
         const proof = opaqueToken();
-        await this.ctx.redis.set(bindingKey(claims.iss, state, proof), identityHash, 'EX', bindingTtl);
+        await this.ctx.redis.set(bindingKey(settings.revision, state, proof), identityHash, 'EX', bindingTtl);
         response.cookie(this.flowCookie(state, true), proof, { ...this.cookieOptions, maxAge: bindingTtl * 1000 });
         response.redirect(303, '/?sso=bind&scan=' + state);
         return;
@@ -203,13 +253,13 @@ export class SsoController {
   @HttpCode(200)
   async bindAfterScan(@Req() request: Request, @Res({ passthrough: true }) response: Response, @Body() body: unknown) {
     this.ctx.csrf(request);
-    const { issuer } = await this.requireAvailable();
+    const { issuer, revision } = await this.requireAvailable();
     const { scan, credentials } = parse(ssoBindInput, body);
     const cookieName = this.flowCookie(scan, true);
     const browser = readCookie(request, cookieName);
     const expired = () => new ApiError(410, 'SSO_BIND_EXPIRED', '本次扫码已失效，请重新扫码');
     if (!browser || !flowTokenPattern.test(browser)) throw expired();
-    const key = bindingKey(issuer.origin, scan, browser);
+    const key = bindingKey(revision, scan, browser);
     if (!await this.ctx.redis.exists(key)) throw expired();
     await this.ctx.throttle(key, 8, bindingTtl);
     const user = await this.ctx.verifyLogin(request, credentials);
@@ -218,7 +268,7 @@ export class SsoController {
     if (typeof identityHash !== 'string') throw expired();
     await this.ctx.createSession(response, user.id, {
       ...user, beforeSession: async tx => {
-        await this.requireAvailable(tx);
+        await this.requireAvailable(tx, revision);
         if (!await this.saveBinding(tx, request, user.id, issuer.origin, identityHash)) {
           throw new ApiError(409, 'SSO_BIND_CONFLICT', '绑定冲突。此工作台账号或微信账号已有绑定');
         }

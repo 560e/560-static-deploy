@@ -57,8 +57,18 @@ model User {
   sessions     UserSession[]
   ssoIdentities SsoIdentity[]
   tokens       ApiToken[]
+  avatar       UserAvatar?
 
   @@map("users")
+}
+model UserAvatar {
+  userId      String @id @db.Uuid
+  user        User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  bytes       Bytes
+  contentType String @db.VarChar(32)
+  revision    String @db.VarChar(64)
+
+  @@map("user_avatars")
 }
 model UserSession {
   id        String    @id @default(uuid()) @db.Uuid

@@ -1,7 +1,7 @@
 import type { ProjectReleaseTarget } from "./project-release-status";
 
 export type Workspace = { id: string; name: string; role: string };
-export type Session = { user: { id: string; email: string; name?: string; globalAdmin: boolean }; workspaces: Workspace[] };
+export type Session = { user: { id: string; email: string; name?: string; globalAdmin: boolean; avatarUrl?: string | null }; workspaces: Workspace[] };
 export type ProviderId = "cloudflare-workers" | "cloudflare-pages" | "tencent-edgeone" | "vercel";
 export type Routing = "STATIC" | "SPA";
 export const defaultProjectType = "静态站点";

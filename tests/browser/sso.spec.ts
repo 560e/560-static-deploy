@@ -132,6 +132,38 @@ test('a workspace member sends their current password only in the binding reques
   await expect(page).toHaveURL(authorizationUrl);
 });
 
+test('members bind from the WeChat settings page and administrators can save configuration there', async ({ page, browser, baseURL }) => {
+  await stubSso(page, { session: memberSession });
+  await stubAuthorization(page);
+  await page.goto('/settings/wechat');
+  const binding = page.getByRole('region', { name: '五六零账号' });
+  await expect(page.getByRole('region', { name: '微信扫码登录设置' })).toBeHidden();
+  await binding.getByLabel('当前密码').fill('fixture-current-password');
+  const start = page.waitForRequest('**/api/v1/auth/sso/start');
+  await binding.getByRole('button', { name: '扫码绑定' }).click();
+  expect((await start).postDataJSON()).toEqual({ mode: 'LINK', password: 'fixture-current-password', returnTo: '/settings/wechat' });
+
+  const admin = await browser.newPage({ baseURL });
+  try {
+    const config = { configured: true, enabled: true, issuer: 'https://auth.560e.com', provider: 'wechat-identity-production',
+      clientId: 'fixture-client', callback: 'https://demo.560e.com/api/v1/auth/sso/callback', secretConfigured: true };
+    await stubSso(admin, { session: { ...memberSession, user: { ...memberSession.user, globalAdmin: true } } });
+    await admin.route('**/api/v1/auth/sso/settings', route => route.fulfill({ json: config }));
+    await admin.route('**/api/v1/auth/sso/settings/config', route => route.fulfill({ json: { ...config, clientId: 'fixture-new-client' } }));
+    await admin.goto('/settings/wechat');
+    const form = admin.getByRole('region', { name: '微信扫码登录设置' });
+    await expect(form.getByLabel('登录回调地址')).toHaveValue(config.callback);
+    await expect(form.getByLabel('客户端密钥')).toHaveValue('');
+    await form.getByLabel('客户端 ID').fill('fixture-new-client');
+    await form.getByLabel('客户端密钥').fill('fixture-new-secret');
+    const save = admin.waitForRequest('**/api/v1/auth/sso/settings/config');
+    await form.getByRole('button', { name: '保存微信登录配置' }).click();
+    expect((await save).postDataJSON()).toEqual({ issuer: config.issuer, clientId: 'fixture-new-client', provider: config.provider, clientSecret: 'fixture-new-secret' });
+    await expect(form.getByRole('status')).toHaveText('微信登录配置已保存。');
+    await expect(form.getByLabel('客户端密钥')).toHaveValue('');
+  } finally { await admin.close(); }
+});
+
 test('a rejected binding password is cleared so the member can retry', async ({ page }) => {
   await stubSso(page, { session: memberSession });
   await page.route('**/api/v1/auth/sso/start', route => route.fulfill({ status: 401, json: { code: 'INVALID_LOGIN' } }));

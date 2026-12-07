@@ -3,10 +3,20 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { loginNamePattern } from "../../../packages/security/src/login-name";
+import { avatarMaxBytes, avatarPath } from "../../../packages/account-profile";
 import { api, errorText, useResource } from "../lib/api";
+import { ImageAssetSettings } from "./image-asset-settings";
 import { Field, Loading, Problem, SectionHead } from "./ui";
 
 type Account = { email: string; username: string | null };
+
+export function AvatarSettings({ url, onSaved }: { url?: string | null; onSaved(url: string | null): void }) {
+  return <section className="panel form-panel profile-avatar" aria-label="个人头像">
+    <SectionHead title="个人头像" description="头像显示在后台账号入口和侧栏。" />
+    <ImageAssetSettings<{ avatarUrl: string | null }> label="用户头像" removeLabel="移除头像" path={avatarPath}
+      maxBytes={avatarMaxBytes} url={url} onSaved={({ avatarUrl }) => onSaved(avatarUrl)} />
+  </section>;
+}
 
 export function AccountSettings({ userId, onPasswordChanged }: { userId: string; onPasswordChanged(): void }) {
   const key = ["account-settings", userId];

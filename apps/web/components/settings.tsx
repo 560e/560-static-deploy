@@ -71,15 +71,15 @@ export function Settings({ pathname, workspace, appearance, siteSettings, accoun
   }, [globalAdmin, path, router]);
 
   const sections = settingsSections.filter(section => {
-    if (section.key === "workspace" || section.key === "appearance") return true;
-    if (section.key === "site" || section.key === "account" || section.key === "wechat") return globalAdmin;
+    if (section.key === "workspace" || section.key === "appearance" || section.key === "account" || section.key === "wechat") return true;
+    if (section.key === "site") return globalAdmin;
     return canAdmin(workspace);
   });
   const current = sections.find(section => section.href === path);
   const panels = {
     workspace: <WorkspaceSettings workspace={workspace} />,
     account: accountSettings,
-    wechat: <SsoSettingsPanel />,
+    wechat: <><SsoAccountPanel returnTo="/settings/wechat" />{globalAdmin && <SsoSettingsPanel />}</>,
     appearance,
     site: <>{siteSettings}<PublishingDomainPanel workspace={workspace} /><PublishingPathRulePanel workspace={workspace} /></>,
     service: <ServiceStatusPanel workspaceId={workspace.id} />,

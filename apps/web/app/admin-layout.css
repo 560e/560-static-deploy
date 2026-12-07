@@ -111,6 +111,9 @@
   .theme-swatch { width: 32px; }
 }
 .settings-domain { container-type: inline-size; }
+.sso-configuration { border-top: 1px solid var(--border); padding-top: 12px; }
+.profile-avatar .site-asset-preview { border-radius: 50%; }
+.profile-avatar .site-asset-preview img { border-radius: 50%; object-fit: cover; }
 .settings-domain-form { display: grid; grid-template-columns: minmax(0, 38rem) auto; justify-content: start; gap: 8px; align-items: end; }
 .settings-domain-form > :is(.field-help, .notice) { grid-column: 1 / -1; }
 .publishing-rule-fields { display: flex; flex-wrap: wrap; gap: 8px 12px; }

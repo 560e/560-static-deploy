@@ -1,4 +1,5 @@
 import * as openid from 'openid-client';
+import { tokenHash } from '@560/security';
 
 export const ssoCallbackPath = '/api/v1/auth/sso/callback';
 
@@ -8,18 +9,30 @@ function allowedOrigin(url: URL, allowLoopback: boolean) {
     (url.protocol === 'https:' || (url.protocol === 'http:' && loopback && allowLoopback));
 }
 
-export function ssoSettings(publicOrigin: URL) {
-  const { SSO_ISSUER, SSO_CLIENT_ID, SSO_CLIENT_SECRET, SSO_ALLOW_HTTP_LOOPBACK } = process.env;
-  const provider = process.env.SSO_WECHAT_PROVIDER;
-  if (!SSO_ISSUER || !SSO_CLIENT_ID || !SSO_CLIENT_SECRET || !provider || !/^[a-zA-Z0-9_-]{1,80}$/.test(provider)) return;
-  const issuer = URL.parse(SSO_ISSUER);
-  const allowLoopback = SSO_ALLOW_HTTP_LOOPBACK === 'true';
-  if (!issuer || !allowedOrigin(issuer, allowLoopback) || !allowedOrigin(publicOrigin, allowLoopback)) return;
-  return { issuer, clientId: SSO_CLIENT_ID, clientSecret: SSO_CLIENT_SECRET, provider,
-    callback: new URL(ssoCallbackPath, publicOrigin).href };
+export const ssoProviderPattern = /^[a-zA-Z0-9_-]{1,80}$/;
+type Credentials = { issuer: string; clientId: string; clientSecret: string; provider: string };
+
+export function ssoSettings(publicOrigin: URL, credentials: Credentials) {
+  const { issuer: issuerValue, clientId, clientSecret, provider } = credentials;
+  const issuer = URL.parse(issuerValue);
+  const trusted = URL.parse(process.env.SSO_ISSUER || 'https://auth.560e.com');
+  const allowLoopback = process.env.SSO_ALLOW_HTTP_LOOPBACK === 'true';
+  if (!issuer || !trusted || issuer.origin !== trusted.origin || !allowedOrigin(issuer, allowLoopback) ||
+    !allowedOrigin(publicOrigin, allowLoopback) || !clientId || !clientSecret || !ssoProviderPattern.test(provider)) return;
+  return { issuer, clientId, clientSecret, provider, callback: new URL(ssoCallbackPath, publicOrigin).href,
+    revision: tokenHash(JSON.stringify([issuer.origin, clientId, clientSecret, provider])) };
 }
 
-export async function discoverSso(settings: NonNullable<ReturnType<typeof ssoSettings>>) {
+export function deploymentSsoSettings(publicOrigin: URL) {
+  return ssoSettings(publicOrigin, {
+    issuer: process.env.SSO_ISSUER || 'https://auth.560e.com', clientId: process.env.SSO_CLIENT_ID || '',
+    clientSecret: process.env.SSO_CLIENT_SECRET || '', provider: process.env.SSO_WECHAT_PROVIDER || '',
+  });
+}
+
+export type SsoSettings = NonNullable<ReturnType<typeof ssoSettings>>;
+
+export async function discoverSso(settings: SsoSettings) {
   const execute = [openid.enableNonRepudiationChecks];
   if (settings.issuer.protocol === 'http:') execute.push(openid.allowInsecureRequests);
   const client = await openid.discovery(settings.issuer, settings.clientId, settings.clientSecret,

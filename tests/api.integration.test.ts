@@ -242,6 +242,44 @@ test.skipIf(!enabled)('Vercel Team IDs preserve case and become fixed when share
   expect((await update({ accountId: teamId })).data.code).toBe('ACCOUNT_ID_IN_USE');
 });
 
+test.skipIf(!enabled)('signed-in users can upload, read and remove only their own avatar', async () => {
+  const db = createDatabase(database);
+  const password = 'avatar-fixture-password';
+  const passwordDigest = await passwordHash(password);
+  const users = await Promise.all([1, 2].map(index => db.user.create({ data: {
+    email: `avatar-${index}-${unique()}@deploy.test`, name: 'Avatar test', passwordHash: passwordDigest,
+  } })));
+  try {
+    const [auth, other] = await Promise.all(users.map(async user => {
+      const login = await call('/auth/login', { method: 'POST', body: { email: user.email, password } });
+      return login.response.headers.getSetCookie()[0].split(';')[0];
+    }));
+    const path = '/auth/account/avatar';
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=', 'base64');
+    expect((await call(path, { method: 'PUT', binary: png })).response.status).toBe(401);
+    expect((await call(path, { method: 'PUT', binary: png, auth, sendOrigin: false })).response.status).toBe(403);
+    expect((await call(path, { method: 'PUT', binary: Buffer.from('<svg/>'), auth })).response.status).toBe(400);
+    const saved = await call(path, { method: 'PUT', binary: png, auth });
+    expect(saved.response.status).toBe(200);
+    const { avatarUrl } = saved.data;
+    expect(avatarUrl).toMatch(/^\/api\/v1\/auth\/account\/avatar\?v=[a-f0-9]{64}$/);
+    expect((await call('/auth/session', { auth })).data.user.avatarUrl).toBe(avatarUrl);
+    expect((await call('/auth/session', { auth: other })).data.user.avatarUrl).toBeUndefined();
+    expect((await call(path, { auth: other })).response.status).toBe(404);
+    const image = await fetch(origin + avatarUrl, { headers: { Cookie: auth } });
+    expect(image.headers.get('content-type')).toBe('image/png');
+    expect(Buffer.from(await image.arrayBuffer())).toEqual(png);
+    expect((await call(path, { method: 'DELETE', auth })).data.avatarUrl).toBeNull();
+    expect((await call(path, { auth })).response.status).toBe(404);
+  } finally {
+    const userId = { in: users.map(user => user.id) };
+    await db.auditLog.deleteMany({ where: { userId } });
+    await db.userSession.deleteMany({ where: { userId } });
+    await db.user.deleteMany({ where: { id: userId } });
+    await db.$disconnect();
+  }
+});
+
 test.skipIf(!enabled)('site assets use verified image types, show publicly, and preserve the other settings', async () => {
   const login = await call('/auth/login', { method: 'POST', body: {
     email: 'integration-admin@deploy.test', password: 'integration-only-strong-password',

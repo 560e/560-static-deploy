@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import { loadEnvFile } from 'node:process';
 import { createDatabase, Prisma } from '../packages/database/src/index.ts';
 import { credentialContext, githubSourceCredentialContext, loadCipher, type Sealed } from '../packages/security/src/index.ts';
+import { ssoConfigContext, ssoConfigKey } from '../packages/security/src/sso-credential.ts';
 
 if (existsSync('.env')) loadEnvFile('.env');
 const db = createDatabase();
@@ -60,6 +61,17 @@ try {
       count += result.count;
     }
     cursor = sources.at(-1)?.id;
+  }
+  const settings = await db.systemSetting.findUnique({ where: { key: ssoConfigKey } });
+  if (settings) {
+    const previous = settings.value as Sealed;
+    if (previous.keyVersion !== version) {
+      const value = cipher.seal(cipher.open(previous, ssoConfigContext), ssoConfigContext);
+      const result = await db.systemSetting.updateMany({
+        where: { key: ssoConfigKey, value: { equals: settings.value as Prisma.InputJsonValue } }, data: { value },
+      });
+      count += result.count;
+    }
   }
   console.log('Rotated encrypted records: ' + count);
 } catch {

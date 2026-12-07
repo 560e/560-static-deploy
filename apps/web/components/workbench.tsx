@@ -15,7 +15,7 @@ import { themeInk } from "../lib/appearance";
 import type { Session, Workspace } from "../lib/models";
 import { roleNames } from "../lib/models";
 import { Accounts, Developer, Team } from "./admin";
-import { AccountSettings } from "./account-settings";
+import { AccountSettings, AvatarSettings } from "./account-settings";
 import { Button } from "./button";
 import { BatchDetail, Deployments, ReleaseDetail } from "./deployments";
 import { NewProject } from "./new-project";
@@ -217,7 +217,7 @@ export function Workbench({ initialSiteSettings, initialSession, initialWorkspac
   const parts = pathname.split("/").filter(Boolean);
   const newProject = parts[0] === "projects" && parts[1] === "new" && parts.length === 2;
   const navigationPath = parts[0] === "deployments" ? "/projects" : pathname;
-  const title = pathname === "/settings/account" && session?.user.globalAdmin ? "账号设置" : newProject ? "新建项目" : parts[0] === "deployments" && parts[1] === "new" ? "新建发布" : navigation.flatMap(group => group.links).find(item => currentPage(navigationPath, item.href))?.label ?? "工作台";
+  const title = pathname === "/settings/account" ? "账号设置" : newProject ? "新建项目" : parts[0] === "deployments" && parts[1] === "new" ? "新建发布" : navigation.flatMap(group => group.links).find(item => currentPage(navigationPath, item.href))?.label ?? "工作台";
 
   function pickTheme(value: DisplayMode | null) {
     setBrowserMode(value);
@@ -275,8 +275,12 @@ export function Workbench({ initialSiteSettings, initialSession, initialWorkspac
   }} /></>;
   const siteSettingsPanel = session.user.globalAdmin && <SiteSettingsPanel settings={siteSettings.data} error={siteSettings.error} reload={siteSettings.reload}
     onSaved={applySiteSettings} />;
-  const accountSettings = session.user.globalAdmin && <AccountSettings userId={session.user.id}
-    onPasswordChanged={() => endSession("密码已更新，请重新登录")} />;
+  const accountSettings = <>
+    <AvatarSettings key={session.user.id} url={session.user.avatarUrl} onSaved={avatarUrl => setSession(current =>
+      current?.user.id === session.user.id ? { ...current, user: { ...current.user, avatarUrl } } : current)} />
+    {session.user.globalAdmin && <AccountSettings userId={session.user.id} onPasswordChanged={() => endSession("密码已更新，请重新登录")} />}
+  </>;
+  const avatar = session.user.avatarUrl && <img className="user-avatar-image" src={session.user.avatarUrl} alt="" />;
   const appearancePanel = <SiteAppearancePanel appearance={appearance} globalAdmin={session.user.globalAdmin}
     browserMode={browserMode ?? null} onBrowserMode={pickTheme} onSaved={applySiteSettings} />;
   const workspaceManagement = {
@@ -289,8 +293,8 @@ export function Workbench({ initialSiteSettings, initialSession, initialWorkspac
     <Brand large settings={settings} />
     <Empty title="暂无可用工作空间" description={session.user.globalAdmin ? undefined : "请联系管理员加入工作空间。"} action={<button className="button secondary" onClick={() => void logout()} disabled={logoutBusy}>退出登录</button>} />
     <Problem message={logoutError} />
-    {session.user.globalAdmin && (pathname === "/settings/account" ? accountSettings : <Link className="button secondary" href="/settings/account">账号设置</Link>)}
-    <SsoAccountPanel />
+    {pathname === "/settings/account" ? accountSettings : <Link className="button secondary" href="/settings/account">账号设置</Link>}
+    <SsoAccountPanel returnTo={pathname === "/settings/wechat" ? "/settings/wechat" : undefined} />
     {session.user.globalAdmin && <SsoSettingsPanel />}
     {session.user.globalAdmin && <WorkspaceManagement {...workspaceManagement} />}
     {session.user.globalAdmin && appearancePanel}
@@ -340,7 +344,7 @@ export function Workbench({ initialSiteSettings, initialSession, initialWorkspac
         })}
       </div>)}</nav>
       <div className="sidebar-foot"><Link href="/developer#developer-guide" className="nav-item" onClick={() => setMenuOpen(false)}><BookOpen size={18} strokeWidth={1.8} />接入指南<ArrowUpRight size={14} className="guide-arrow" /></Link><div className="identity">
-        <span className="avatar">{session.user.name?.slice(0, 1) || session.user.email.slice(0, 1).toUpperCase()}</span>
+        <span className="avatar">{avatar || session.user.name?.slice(0, 1) || session.user.email.slice(0, 1).toUpperCase()}</span>
         <span><strong>{session.user.name || session.user.email}</strong><small>{roleNames[workspace.role] ?? workspace.role}</small></span>
         <button className="icon-button" aria-label="退出登录" title="退出登录" disabled={logoutBusy} onClick={() => void logout()}><LogOut size={17} /></button>
       </div></div>
@@ -350,8 +354,7 @@ export function Workbench({ initialSiteSettings, initialSession, initialWorkspac
         <button className="icon-button" title="切换显示主题" aria-label="切换显示主题" onClick={() => pickTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark")}>
           <Sun size={18} className="theme-sun" /><Moon size={18} className="theme-moon" />
         </button>
-        <Link href={session.user.globalAdmin ? "/settings/account" : "/settings"} className="icon-button"
-          aria-label={session.user.globalAdmin ? "账号设置" : "工作空间设置"} title={session.user.globalAdmin ? "账号设置" : "工作空间设置"}><CircleUserRound size={20} /></Link>
+        <Link href="/settings/account" className="icon-button" aria-label="账号设置" title="账号设置">{avatar || <CircleUserRound size={20} />}</Link>
       </div></header>
       <main className="content" id="main-content" data-view={parts[0] ?? "overview"} tabIndex={-1} key={workspace.id}>{logoutError && <Problem message={logoutError} />}{screen}</main>
       <SiteCopyright className="console-footer" text={settings.copyrightText} />

@@ -1,11 +1,12 @@
 "use client";
 
-import { Globe2, ImageIcon, Upload } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
+import { Globe2 } from "lucide-react";
+import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { copyrightOwner, siteAssetMaxBytes, siteSettingsLimits, siteSettingsPath, type SiteSettings } from "../../../packages/site-settings";
 import { api, errorText } from "../lib/api";
 import { Button } from "./button";
+import { ImageAssetSettings } from "./image-asset-settings";
 import { Field, Loading, Problem, SectionHead } from "./ui";
 
 type ApplySettings = (updated: Partial<SiteSettings>) => Promise<void>;
@@ -32,8 +33,10 @@ export function SiteSettingsPanel({ settings, error, reload, onSaved }: {
       <SiteSettingsForm settings={settings} onSaved={onSaved} />
       <div className="site-asset-list section-divider" role="group" aria-label="品牌素材">
         <h3>品牌素材</h3>
-        <SiteAssetSettings kind="logo" url={settings.logoUrl} onSaved={onSaved} />
-        <SiteAssetSettings kind="icon" url={settings.iconUrl} onSaved={onSaved} />
+        <ImageAssetSettings<SiteSettings> label="站点 Logo" removeLabel="移除 Logo" path={siteSettingsPath + "/assets/logo"}
+          maxBytes={siteAssetMaxBytes.logo} url={settings.logoUrl} onSaved={saved => onSaved({ logoUrl: saved.logoUrl })} />
+        <ImageAssetSettings<SiteSettings> label="站点图标" removeLabel="移除图标" path={siteSettingsPath + "/assets/icon"}
+          maxBytes={siteAssetMaxBytes.icon} url={settings.iconUrl} icon onSaved={saved => onSaved({ iconUrl: saved.iconUrl })} />
       </div>
     </div> : !error && <Loading label="正在读取站点设置" />}
   </section>;
@@ -70,82 +73,4 @@ function SiteSettingsForm({ settings, onSaved }: { settings: SiteSettings; onSav
     {saved && !isDirty && <div className="notice good" role="status">站点设置已保存</div>}
     <div className="inline-actions"><Button type="submit" variant="primary" disabled={isSubmitting || !isDirty}>{isSubmitting ? "正在保存…" : "保存站点设置"}</Button></div>
   </form>;
-}
-
-function SiteAssetSettings({ kind, url, onSaved }: { kind: "logo" | "icon"; url?: string | null; onSaved: ApplySettings }) {
-  const input = useRef<HTMLInputElement>(null);
-  const helpId = useId();
-  const [draft, setDraft] = useState<{ file: File; preview: string }>();
-  const [busy, setBusy] = useState<"upload" | "remove">();
-  const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
-  const icon = kind === "icon";
-  const label = icon ? "站点图标" : "站点 Logo";
-  const actionName = icon ? "图标" : " Logo";
-  const formats = icon ? "PNG、JPEG、WebP 或 ICO" : "PNG、JPEG 或 WebP";
-  const limit = icon ? "256 KiB" : "1 MiB";
-  const path = siteSettingsPath + "/assets/" + kind;
-  const preview = draft?.preview ?? url;
-
-  useEffect(() => {
-    if (draft) return () => URL.revokeObjectURL(draft.preview);
-  }, [draft]);
-
-  function choose(file?: File) {
-    setDraft(undefined);
-    setError("");
-    setNotice("");
-    if (!file) return;
-    if (!(icon ? /\.(png|jpe?g|webp|ico)$/i : /\.(png|jpe?g|webp)$/i).test(file.name)) {
-      setError("请选择 " + formats + " 图片。");
-    } else if (!file.size || file.size > siteAssetMaxBytes[kind]) {
-      setError("请选择非空且不超过 " + limit + " 的图片。");
-    } else {
-      setDraft({ file, preview: URL.createObjectURL(file) });
-      void save(file);
-      return;
-    }
-    if (input.current) input.current.value = "";
-  }
-
-  async function save(file?: File) {
-    if (busy) return;
-    const method = file ? "PUT" : "DELETE";
-    setBusy(file ? "upload" : "remove");
-    setError("");
-    setNotice("");
-    try {
-      const result = await api<SiteSettings>(path, undefined, { method, body: file, signal: AbortSignal.timeout(30_000) });
-      await onSaved(icon ? { iconUrl: result.iconUrl } : { logoUrl: result.logoUrl });
-      setDraft(undefined);
-      if (input.current) input.current.value = "";
-      setNotice(label + (file ? "已更新。" : "已移除。"));
-    } catch (failure) {
-      setError(errorText(failure));
-    } finally {
-      setBusy(undefined);
-    }
-  }
-
-  return <div className="site-asset" role="group" aria-label={label}>
-    <div className="site-asset-preview">{preview ? <img src={preview} alt={label + "预览"} /> : <ImageIcon size={19} aria-hidden="true" />}</div>
-    <div className="site-asset-info">
-      <strong>{label}</strong>
-      <small className="field-help" id={helpId}>{formats} · 最大 {limit}</small>
-      {draft && <small className="site-asset-filename" title={draft.file.name}>{draft.file.name}</small>}
-    </div>
-    <div className="inline-actions site-asset-actions">
-      <label className="button secondary compact site-asset-picker">
-        <Upload size={13} aria-hidden="true" /><span>{busy === "upload" ? "正在保存…" : "选择并保存"}</span>
-        <input ref={input} aria-label="选择并保存" aria-describedby={helpId} type="file" disabled={Boolean(busy)}
-          accept={".png,.jpg,.jpeg,.webp" + (icon ? ",.ico" : "")} onChange={event => choose(event.currentTarget.files?.[0])} />
-      </label>
-      {draft && !busy && <Button type="button" size="compact" onClick={() => void save(draft.file)}>重试保存</Button>}
-      {url && <Button type="button" size="compact" variant="ghost" disabled={Boolean(busy)} onClick={() => void save()}>
-        {busy === "remove" ? "正在移除…" : "移除" + actionName}
-      </Button>}
-    </div>
-    <Problem message={error} />
-    {notice && <div className="notice good" role="status">{notice}</div>}
-  </div>;
 }

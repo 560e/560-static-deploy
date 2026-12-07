@@ -19,6 +19,8 @@
 
 平台管理员可以在「系统设置 → 账号设置」修改自己的登录用户名和密码，也可以从右上角的个人图标进入。修改密码需要验证原密码，新密码为 12 至 128 个字符。密码更新后，原登录会话会失效，请使用新密码重新登录。
 
+已登录用户可以在「账号设置 → 个人头像」上传 PNG、JPEG 或 WebP 图片，文件最大 512 KiB，宽高均不超过 1024 像素。头像保存在 PostgreSQL，仅当前登录账号可读取和管理。
+
 应用密钥和数据库密码通过机密管理注入。用 `node -e "console.log(require('node:crypto').randomBytes(32).toString('base64'))"` 生成独立的应用密钥并保存到机密存储。Compose 的 `POSTGRES_PASSWORD` 用于连接 URL，使用密码管理器生成的 URL 安全随机字符串，例如 64 位十六进制。限制环境文件的读取权限和 Docker 管理权限。Provider 的实际 Token 通过管理界面的托管账户表单配置。
 
 升级应用密钥时，将新密钥设为当前版本，把旧密钥按版本保留在 `APP_PREVIOUS_KEYS`，并重启 API 和 Worker。以相同配置执行 `pnpm keys:rotate`，凭证和签名密钥会逐批重加密。核对备份仍能使用对应旧密钥恢复后，再从运行环境移除旧密钥。
@@ -27,11 +29,11 @@
 
 在五六零账号中心登记静态发布平台专用的机密 OIDC 应用，启用 Authorization Code 和 S256，并为该应用启用正式微信公众号提供方。在账号中心与正式微信适配器登记同一客户端及精确回调 `${PUBLIC_ORIGIN}/api/v1/auth/sso/callback`。Demo 客户端为 `560-static-deploy`，提供方为 `wechat-identity-production`，正式回调为 `https://demo.560e.com/api/v1/auth/sso/callback`，桌面验收回调为 `http://127.0.0.1:3000/api/v1/auth/sso/callback`。手机在账号中心页面完成微信授权后，发起扫码的浏览器自动接收回调。 [五六零 SSO discovery](https://auth.560e.com/.well-known/openid-configuration)
 
-API 读取 `SSO_ISSUER`、`SSO_CLIENT_ID`、`SSO_CLIENT_SECRET` 和 `SSO_WECHAT_PROVIDER`。issuer 使用 `https://auth.560e.com`，提供方填写此应用获准使用的名称。Compose 从部署环境注入，systemd API 可使用 `/etc/560deploy/sso.env`。回调路由的代理日志应省略查询参数。桌面联调可设置 `SSO_ALLOW_HTTP_LOOPBACK=true`，HTTP 只用于环回地址。
+平台管理员在「系统设置 → 微信登录」可保存客户端 ID、客户端密钥和微信提供方。首次填写密钥，保留原客户端 ID 时可留空沿用。页面显示受信 SSO 地址和当前站点的精确回调地址。配置使用应用密钥加密，保存后即时生效。API 使用 `SSO_ISSUER`、`SSO_CLIENT_ID`、`SSO_CLIENT_SECRET` 和 `SSO_WECHAT_PROVIDER` 作为部署预设。受信 issuer 默认是 `https://auth.560e.com`，由部署环境指定。Compose 从部署环境注入，systemd API 可使用 `/etc/560deploy/sso.env`。回调路由的代理日志应省略查询参数。桌面联调可设置 `SSO_ALLOW_HTTP_LOOPBACK=true`，HTTP 只用于环回地址。
 
-在「系统设置 → 微信登录」开启或关闭扫码登录和微信绑定。关闭后仍可使用工作台账号和密码登录。已注册用户可以在登录页扫码后以工作台账号和密码完成绑定并登录，也可以登录后在「系统设置 → 账户与工作空间 → 五六零账号」验证当前密码再扫码绑定。绑定完成后，后续扫码授权直接登录原账号，继续使用该账号的工作空间和权限。首次扫码关注和已关注后扫码均由账号中心处理。扫码后绑定仅限发起扫码的浏览器，凭证在五分钟内单次使用。
+在「系统设置 → 微信登录」开启或关闭扫码登录和微信绑定。关闭后仍可使用工作台账号和密码登录。已注册用户可以在登录页扫码后以工作台账号和密码完成绑定并登录，也可以登录后进入「系统设置 → 微信登录 → 五六零账号」，验证当前密码再扫码绑定。绑定完成后，后续扫码授权直接登录原账号，继续使用该账号的工作空间和权限。首次扫码关注和已关注后扫码均由账号中心处理。扫码后绑定仅限发起扫码的浏览器，凭证在五分钟内单次使用。
 
-需要紧急关闭扫码入口时，从 API 运行环境移除 SSO 配置并重启 API。需要解除个别用户的绑定时，由运维暂停 API，核对本地用户 ID 与 issuer，在同一数据库事务中移除对应的 `sso_identities` 记录、撤销其工作台会话并记录审计，再恢复 API。该用户可以使用工作台密码登录并重新绑定。
+需要紧急关闭扫码入口时，在「系统设置 → 微信登录」关闭扫码登录。需要解除个别用户的绑定时，由运维暂停 API，核对本地用户 ID 与 issuer，在同一数据库事务中移除对应的 `sso_identities` 记录、撤销其工作台会话并记录审计，再恢复 API。该用户可以使用工作台密码登录并重新绑定。
 
 ## 站点设置与托管 DNS
 

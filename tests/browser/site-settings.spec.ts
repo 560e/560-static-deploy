@@ -6,6 +6,27 @@ const requiresServices = !process.env.TEST_DATABASE_URL || !process.env.TEST_RED
 const settingsPath = '/api/v1/system/site-settings';
 const admin = { email: 'integration-admin@deploy.test', password: 'integration-only-strong-password' };
 
+test('a saved personal avatar updates both console entries and survives a refresh', async ({ page, baseURL }) => {
+  test.skip(requiresServices, 'Requires isolated PostgreSQL and Redis');
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=', 'base64');
+  const headers = { Origin: baseURL! };
+  const path = '/api/v1/auth/account/avatar';
+  expect((await page.request.post('/api/v1/auth/login', { headers, data: admin })).status()).toBe(201);
+  try {
+    await page.goto('/settings/account');
+    const panel = page.getByRole('region', { name: '个人头像' });
+    await panel.getByLabel('选择并保存').setInputFiles({ name: 'avatar.png', mimeType: 'image/png', buffer: png });
+    await expect(panel.getByRole('status')).toHaveText('用户头像已更新。');
+    await expect(page.locator('.sidebar .avatar img')).toHaveAttribute('src', /\/auth\/account\/avatar\?v=/);
+    await expect(page.locator('.top-actions .user-avatar-image')).toBeVisible();
+    await page.reload();
+    await expect(panel.getByRole('img')).toHaveAttribute('src', /\/auth\/account\/avatar\?v=/);
+    await panel.getByRole('button', { name: '移除头像' }).click();
+    await expect(panel.getByRole('status')).toHaveText('用户头像已移除。');
+    await expect(page.locator('.sidebar .avatar img')).toHaveCount(0);
+  } finally { await page.request.delete(path, { headers }); }
+});
+
 test('uploads both branding images through the real Web proxy and reloads them', async ({ page, baseURL }) => {
   test.skip(requiresServices, 'Requires isolated PostgreSQL and Redis');
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=', 'base64');

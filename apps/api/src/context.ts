@@ -3,6 +3,7 @@ import { createDatabase, Prisma, type PrismaClient } from '@560/database';
 import { loadCipher, tokenHash, passwordHash, passwordMatches, opaqueToken, hasPermission, type Role, type Scope } from '@560/security';
 import { createStorage } from '@560/storage';
 import { redisConnection } from '@560/deployments';
+import { avatarPath } from '../../../packages/account-profile.ts';
 import { ApiError, email, loginInput, missing, parse, safePassword, uuid } from './common.ts';
 
 export const APP = Symbol('api context');
@@ -143,13 +144,14 @@ export class ApiContext {
   }
 
   async sessionPayload(actor: Session) {
-    const rows = await this.db.workspaceMember.findMany({
-      where: { userId: actor.user.id, ...(actor.tokenWorkspace ? { workspaceId: actor.tokenWorkspace } : {}) },
-      include: { workspace: true },
-      orderBy: { createdAt: 'asc' },
-    });
     const { id, email, name, globalAdmin } = actor.user;
-    return { user: { id, email, name, globalAdmin }, workspaces: rows.map(row => ({ id: row.workspaceId, name: row.workspace.name, role: row.role })) };
+    const [rows, avatar] = await Promise.all([
+      this.db.workspaceMember.findMany({ where: { userId: id, ...(actor.tokenWorkspace ? { workspaceId: actor.tokenWorkspace } : {}) },
+        include: { workspace: true }, orderBy: { createdAt: 'asc' } }),
+      actor.apiTokenId ? null : this.db.userAvatar.findUnique({ where: { userId: id }, select: { revision: true } }),
+    ]);
+    return { user: { id, email, name, globalAdmin, ...(avatar && { avatarUrl: '/api/v1' + avatarPath + '?v=' + avatar.revision }) },
+      workspaces: rows.map(row => ({ id: row.workspaceId, name: row.workspace.name, role: row.role })) };
   }
 
   async logout(request: Request, response: Response) {

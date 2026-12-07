@@ -9,7 +9,7 @@ import { githubArchiveInput } from './github-archive.ts';
 import { projectBackendCheckInput, projectBackendInput, projectBackendPatchInput, projectBackendResponse } from './project-backend.controller.ts';
 import { migrationConfirmation, migrationInput } from './project-migrations.controller.ts';
 import { platformUserUpdate } from './platform-operations.controller.ts';
-import { ssoBindInput, ssoStartInput, ssoToggleInput } from './sso.controller.ts';
+import { ssoBindInput, ssoConfigInput, ssoStartInput, ssoToggleInput } from './sso.controller.ts';
 import { providerRecommendationInput, quotaRequest } from './provider-quota.ts';
 import { deploymentRequest } from './deployments.controller.ts';
 import { publishingDomainInput, publishingPathRuleInput, publicLinkInput } from './public-sites.controller.ts';
@@ -26,6 +26,7 @@ const bodySchemas: { method: 'post' | 'patch' | 'put'; path: string; schema: z.Z
   { method: 'post', path: '/auth/sso/start', schema: ssoStartInput },
   { method: 'post', path: '/auth/sso/bind', schema: ssoBindInput },
   { method: 'put', path: '/auth/sso/settings', schema: ssoToggleInput },
+  { method: 'put', path: '/auth/sso/settings/config', schema: ssoConfigInput },
   { method: 'post', path: '/projects', schema: z.object({
     name: z.string().min(1).max(120), slug: z.string().min(1).max(49), description: z.string().optional(), routing: routing.optional(),
     tags: z.array(z.string()).optional(), categoryId: id.nullable().optional(),
