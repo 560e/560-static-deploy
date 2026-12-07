@@ -108,6 +108,57 @@ test.skipIf(!enabled)('a username replaces the email as the login for the same u
   }
 });
 
+test.skipIf(!enabled)('a platform administrator can change their own login and password safely', async () => {
+  const db = createDatabase(database);
+  const email = 'settings-admin-' + unique() + '@deploy.test';
+  const username = 'settings-' + unique();
+  const taken = 'taken-' + unique();
+  const password = 'fixture-account-password';
+  const nextPassword = 'fixture-next-password';
+  const users: string[] = [];
+  const login = (body: { email?: string; username?: string; password: string }) => call('/auth/login', { method: 'POST', body });
+  const getCookie = (response: Response) => response.headers.getSetCookie()[0].split(';')[0];
+  try {
+    const passwordDigest = await passwordHash(password);
+    const admin = await db.user.create({ data: { email, name: '账号设置', passwordHash: passwordDigest, globalAdmin: true } });
+    users.push(admin.id);
+    const member = await db.user.create({ data: { email: taken + '@deploy.test', username: taken, name: '普通用户', passwordHash: passwordDigest } });
+    users.push(member.id);
+    const memberAuth = getCookie((await login({ username: taken, password })).response);
+    const auth = getCookie((await login({ email, password })).response);
+    const secondAuth = getCookie((await login({ email, password })).response);
+
+    expect((await call('/auth/account', { auth })).data).toEqual({ email, username: null });
+    expect((await call('/auth/account', { auth: memberAuth })).response.status).toBe(403);
+    const rename = (value: string, sendOrigin = true) => call('/auth/account/username', { method: 'PATCH', auth, sendOrigin, body: { username: value } });
+    expect((await rename(username, false)).response.status).toBe(403);
+    expect((await rename(taken.toUpperCase())).data.code).toBe('USERNAME_TAKEN');
+    expect((await rename(' ' + username.toUpperCase() + ' ')).data).toEqual({ email, username });
+    expect((await login({ email, password })).response.status).toBe(401);
+    expect((await login({ username, password })).response.status).toBe(201);
+
+    const changePassword = (currentPassword: string) => call('/auth/account/password', {
+      method: 'PATCH', auth, body: { currentPassword, newPassword: nextPassword },
+    });
+    expect((await changePassword('wrong-fixture-password')).data.code).toBe('CURRENT_PASSWORD_INVALID');
+    expect((await login({ username, password })).response.status).toBe(201);
+    const changed = await changePassword(password);
+    expect(changed.response.status).toBe(200);
+    expect(changed.response.headers.get('set-cookie')).toContain('deploy560_session=;');
+    expect((await call('/auth/session', { auth })).response.status).toBe(401);
+    expect((await call('/auth/session', { auth: secondAuth })).response.status).toBe(401);
+    expect((await login({ username, password })).response.status).toBe(401);
+    expect((await login({ username, password: nextPassword })).data.user).toMatchObject({ id: admin.id, email, globalAdmin: true });
+    const audit = await db.auditLog.findMany({ where: { userId: admin.id }, select: { action: true }, orderBy: { createdAt: 'asc' } });
+    expect(audit.map(row => row.action)).toEqual(['account.username.change', 'account.password.change']);
+  } finally {
+    await db.auditLog.deleteMany({ where: { userId: { in: users } } });
+    await db.userSession.deleteMany({ where: { userId: { in: users } } });
+    await db.user.deleteMany({ where: { id: { in: users } } });
+    await db.$disconnect();
+  }
+});
+
 test.skipIf(!enabled)('backend association routes are documented and scoped to project readers and writers', async () => {
   const login = await call('/auth/login', { method: 'POST', body: {
     email: 'integration-admin@deploy.test', password: 'integration-only-strong-password',

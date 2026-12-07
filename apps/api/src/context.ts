@@ -14,6 +14,7 @@ const tokenPattern = /^[A-Za-z0-9_-]{32,90}$/;
 
 export type Actor = { id: string; email: string; name: string; active: boolean; globalAdmin: boolean };
 type Session = { user: Actor; sessionId?: string; apiTokenId?: string; tokenWorkspace?: string; tokenScopes?: string[] };
+type LoginCredential = { username: string | null; passwordHash: string };
 export type Identity = Session & { workspaceId: string; role: Role };
 type AuditDatabase = Pick<PrismaClient, 'auditLog'>;
 
@@ -74,13 +75,27 @@ export class ApiContext {
     this.dummyDigest ??= passwordHash(opaqueToken());
     const valid = await passwordMatches(user?.passwordHash ?? await this.dummyDigest, data.password);
     if (!user?.active || !valid) throw new ApiError(401, 'INVALID_LOGIN', '账号或密码错误');
-    await this.createSession(response, user.id);
+    await this.createSession(response, user.id, user);
     return this.sessionPayload({ user });
   }
 
-  async createSession(response: Response, userId: string) {
+  async createSession(response: Response, userId: string, verified?: LoginCredential) {
     const token = opaqueToken('ds_');
-    await this.db.userSession.create({ data: { userId, digest: tokenHash(token), expiresAt: new Date(Date.now() + sessionAgeMs) } });
+    const data = { userId, digest: tokenHash(token), expiresAt: new Date(Date.now() + sessionAgeMs) };
+    if (verified) {
+      await this.db.$transaction(async tx => {
+        // Serialize session creation with changes to the verified credentials.
+        const matches = await tx.$queryRaw<{ id: string }[]>(Prisma.sql`
+          SELECT id FROM users WHERE id = CAST(${userId} AS uuid) AND active
+            AND "passwordHash" = ${verified.passwordHash} AND username IS NOT DISTINCT FROM ${verified.username}
+          FOR SHARE
+        `);
+        if (!matches.length) throw new ApiError(401, 'INVALID_LOGIN', '账号或密码错误');
+        await tx.userSession.create({ data });
+      });
+    } else {
+      await this.db.userSession.create({ data });
+    }
     response.cookie(sessionCookie, token, { httpOnly: true, secure: this.publicOrigin.protocol === 'https:', sameSite: 'lax', path: '/', maxAge: sessionAgeMs });
   }
 
@@ -132,11 +147,15 @@ export class ApiContext {
   async logout(request: Request, response: Response) {
     const actor = await this.authenticate(request);
     if (actor.sessionId) await this.db.userSession.updateMany({ where: { id: actor.sessionId }, data: { revokedAt: new Date() } });
-    response.clearCookie(sessionCookie, { path: '/' });
+    this.clearSessionCookie(response);
     return { success: true };
   }
 
-  audit(actor: Identity, request: Request | undefined, action: string, resourceId?: string, db: AuditDatabase = this.db) {
+  clearSessionCookie(response: Response) {
+    response.clearCookie(sessionCookie, { path: '/' });
+  }
+
+  audit(actor: { user: Pick<Actor, 'id'>; workspaceId?: string }, request: Request | undefined, action: string, resourceId?: string, db: AuditDatabase = this.db) {
     return db.auditLog.create({
       data: { workspaceId: actor.workspaceId, userId: actor.user.id, action, resourceId, requestId: request?.res?.getHeader('x-request-id')?.toString() },
     });

@@ -16,6 +16,7 @@ import { ProjectAccountsController } from './project-accounts.controller.ts';
 import { ArtifactsController } from './artifacts.controller.ts';
 import { DeploymentsController } from './deployments.controller.ts';
 import { ManagementController } from './management.controller.ts';
+import { AccountSettingsController } from './account-settings.controller.ts';
 import { SiteSettingsController } from './site-settings.controller.ts';
 import { GitHubSourceController } from './github-source.controller.ts';
 import { GitHubArchiveController } from './github-archive.controller.ts';
@@ -80,7 +81,7 @@ async function start() {
     providers: [{ provide: APP, useValue: ctx }],
     controllers: [ProjectAccountsController, ArtifactsController, DeploymentsController, ManagementController, SiteSettingsController,
       GitHubSourceController, GitHubArchiveController, ProjectBackendController, ProjectMigrationsController, PlatformOperationsController, SsoController,
-      WorkspaceBackupsController, PublicSitesController],
+      WorkspaceBackupsController, PublicSitesController, AccountSettingsController],
   })
   class AppModule {}
 

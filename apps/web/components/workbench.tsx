@@ -15,6 +15,7 @@ import { themeInk } from "../lib/appearance";
 import type { Session, Workspace } from "../lib/models";
 import { roleNames } from "../lib/models";
 import { Accounts, Developer, Team } from "./admin";
+import { AccountSettings } from "./account-settings";
 import { Button } from "./button";
 import { BatchDetail, Deployments, ReleaseDetail } from "./deployments";
 import { NewProject } from "./new-project";
@@ -66,7 +67,7 @@ const credentials = z.object({
   password: z.string().min(1, "请输入密码。").max(128, "密码最多 128 个字符。"),
 });
 
-function Login({ settings, onSuccess }: { settings: SiteSettings; onSuccess(session: Session): void }) {
+function Login({ settings, notice, onSuccess }: { settings: SiteSettings; notice: string; onSuccess(session: Session): void }) {
   const sso = useSso("LOGIN");
   const { register, handleSubmit, setError, formState: { errors, isSubmitting } } = useForm<z.input<typeof credentials>, unknown, z.output<typeof credentials>>({
     resolver: zodResolver(credentials),
@@ -84,6 +85,7 @@ function Login({ settings, onSuccess }: { settings: SiteSettings; onSuccess(sess
         <h1>登录工作台</h1>
         <p>管理你的静态站点、版本和托管目标。</p>
         <div className="stack">
+          {notice && <div className="notice good" role="status">{notice}</div>}
           <Problem message={sso.problem} />
           <form className="stack" noValidate onSubmit={submit}>
             <fieldset className="field-group">
@@ -128,6 +130,7 @@ export function Workbench({ initialSiteSettings, initialSession, initialWorkspac
   const settings = siteSettings.data ?? initialSiteSettings;
   const appearance = settings.appearance ?? defaultSiteAppearance;
   const [session, setSession] = useState<Session | null | undefined>(initialSession);
+  const [loginNotice, setLoginNotice] = useState("");
   const [sessionError, setSessionError] = useState("");
   const [workspaceId, setWorkspaceId] = useState<string | undefined>(initialWorkspaceId);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -206,7 +209,7 @@ export function Workbench({ initialSiteSettings, initialSession, initialWorkspac
   const parts = pathname.split("/").filter(Boolean);
   const newProject = parts[0] === "projects" && parts[1] === "new" && parts.length === 2;
   const navigationPath = parts[0] === "deployments" ? "/projects" : pathname;
-  const title = newProject ? "新建项目" : parts[0] === "deployments" && parts[1] === "new" ? "新建发布" : navigation.flatMap(group => group.links).find(item => currentPage(navigationPath, item.href))?.label ?? "工作台";
+  const title = pathname === "/settings/account" && session?.user.globalAdmin ? "账号设置" : newProject ? "新建项目" : parts[0] === "deployments" && parts[1] === "new" ? "新建发布" : navigation.flatMap(group => group.links).find(item => currentPage(navigationPath, item.href))?.label ?? "工作台";
 
   function pickTheme(value: DisplayMode | null) {
     setBrowserMode(value);
@@ -233,17 +236,22 @@ export function Workbench({ initialSiteSettings, initialSession, initialWorkspac
     queryClient.setQueryData<SiteSettings>(siteSettingsKey, (current = initialSiteSettings) => ({ ...current, ...updated }));
   }
 
+  function endSession(notice = "") {
+    queryClient.clear();
+    if (siteSettings.data) queryClient.setQueryData(siteSettingsKey, siteSettings.data);
+    setLoginNotice(notice);
+    setSession(null);
+    router.replace("/");
+    router.refresh();
+  }
+
   async function logout() {
     if (menuOpen) dismissNavigation();
     setLogoutBusy(true);
     setLogoutError("");
     try {
       await api("/auth/logout", workspace?.id, { method: "POST" });
-      queryClient.clear();
-      if (siteSettings.data) queryClient.setQueryData(siteSettingsKey, siteSettings.data);
-      setSession(null);
-      router.replace("/");
-      router.refresh();
+      endSession();
     } catch (error) { setLogoutError(errorText(error)); }
     finally { setLogoutBusy(false); }
   }
@@ -252,12 +260,15 @@ export function Workbench({ initialSiteSettings, initialSession, initialWorkspac
   if (session === undefined || (session && session.workspaces.length > 1 && workspaceId === undefined)) {
     return <>{documentMetadata}<main className="loading-screen">{sessionError ? <Problem message={sessionError} retry={() => void refreshSession()} /> : <Loading label="正在连接工作台" />}</main></>;
   }
-  if (session === null) return <>{documentMetadata}<Login settings={settings} onSuccess={result => {
+  if (session === null) return <>{documentMetadata}<Login settings={settings} notice={loginNotice} onSuccess={result => {
+    setLoginNotice("");
     setSession(result);
     router.refresh();
   }} /></>;
   const siteSettingsPanel = session.user.globalAdmin && <SiteSettingsPanel settings={siteSettings.data} error={siteSettings.error} reload={siteSettings.reload}
     onSaved={applySiteSettings} />;
+  const accountSettings = session.user.globalAdmin && <AccountSettings userId={session.user.id}
+    onPasswordChanged={() => endSession("密码已更新，请重新登录")} />;
   const appearancePanel = <SiteAppearancePanel appearance={appearance} globalAdmin={session.user.globalAdmin}
     browserMode={browserMode ?? null} onBrowserMode={pickTheme} onSaved={applySiteSettings} />;
   const workspaceManagement = {
@@ -270,6 +281,7 @@ export function Workbench({ initialSiteSettings, initialSession, initialWorkspac
     <Brand large settings={settings} />
     <Empty title="暂无可用工作空间" description={session.user.globalAdmin ? undefined : "请联系管理员加入工作空间。"} action={<button className="button secondary" onClick={() => void logout()} disabled={logoutBusy}>退出登录</button>} />
     <Problem message={logoutError} />
+    {session.user.globalAdmin && (pathname === "/settings/account" ? accountSettings : <Link className="button secondary" href="/settings/account">账号设置</Link>)}
     <SsoAccountPanel />
     {session.user.globalAdmin && <WorkspaceManagement {...workspaceManagement} />}
     {session.user.globalAdmin && appearancePanel}
@@ -294,7 +306,7 @@ export function Workbench({ initialSiteSettings, initialSession, initialWorkspac
     case "team": screen = <Team workspace={workspace} />; break;
     case "developer": screen = <Developer workspace={workspace} />; break;
     case "settings": screen = <Settings pathname={pathname} workspace={workspace} siteSettings={siteSettingsPanel} globalAdmin={session.user.globalAdmin}
-      appearance={appearancePanel} />; break;
+      appearance={appearancePanel} accountSettings={accountSettings} />; break;
     case "platform": screen = session.user.globalAdmin ? <PlatformOperations {...workspaceManagement} /> : <Empty title="需要平台管理员权限" />; break;
     default: screen = <Empty title="页面不存在" action={<Link className="button secondary" href="/">返回概览</Link>} />;
   }
@@ -329,7 +341,8 @@ export function Workbench({ initialSiteSettings, initialSession, initialWorkspac
         <button className="icon-button" title="切换显示主题" aria-label="切换显示主题" onClick={() => pickTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark")}>
           <Sun size={18} className="theme-sun" /><Moon size={18} className="theme-moon" />
         </button>
-        <Link href="/settings" className="icon-button" aria-label="工作空间设置" title="工作空间设置"><CircleUserRound size={20} /></Link>
+        <Link href={session.user.globalAdmin ? "/settings/account" : "/settings"} className="icon-button"
+          aria-label={session.user.globalAdmin ? "账号设置" : "工作空间设置"} title={session.user.globalAdmin ? "账号设置" : "工作空间设置"}><CircleUserRound size={20} /></Link>
       </div></header>
       <main className="content" id="main-content" data-view={parts[0] ?? "overview"} tabIndex={-1} key={workspace.id}>{logoutError && <Problem message={logoutError} />}{screen}</main>
       <SiteCopyright className="console-footer" text={settings.copyrightText} />

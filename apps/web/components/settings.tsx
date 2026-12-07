@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Activity, Building2, ChevronRight, ClipboardList, Gauge, Globe2, HardDrive, Palette, Server, ShieldCheck } from "lucide-react";
+import { Activity, Building2, ChevronRight, CircleUserRound, ClipboardList, Gauge, Globe2, HardDrive, Palette, Server, ShieldCheck } from "lucide-react";
 import { useEffect, type ReactNode } from "react";
 import { api, useResource } from "../lib/api";
 import { canAdmin, formatBytes, roleNames, type Stats, type Workspace } from "../lib/models";
@@ -13,6 +13,7 @@ import { Go, Header, Loading, Problem, SectionHead } from "./ui";
 
 const settingsSections = [
   { key: "workspace", href: "/settings", label: "账户与工作空间", description: "查看当前工作空间、资源用量和五六零账号绑定。", icon: Building2 },
+  { key: "account", href: "/settings/account", label: "账号设置", description: "管理自己的登录用户名和密码。", icon: CircleUserRound },
   { key: "appearance", href: "/settings/appearance", label: "外观", description: "调整主题颜色和显示模式。", icon: Palette },
   { key: "site", href: "/settings/site", label: "站点与域名", description: "管理站点品牌和统一发布域名。", icon: Globe2 },
   { key: "service", href: "/settings/service-status", label: "服务状态", description: "检查数据库、Redis 和发布 Worker 的连接。", icon: Activity },
@@ -56,8 +57,8 @@ function WorkspaceSettings({ workspace }: { workspace: Workspace }) {
   </>;
 }
 
-export function Settings({ pathname, workspace, appearance, siteSettings, globalAdmin }: {
-  pathname: string; workspace: Workspace; appearance: ReactNode; siteSettings?: ReactNode; globalAdmin: boolean;
+export function Settings({ pathname, workspace, appearance, siteSettings, accountSettings, globalAdmin }: {
+  pathname: string; workspace: Workspace; appearance: ReactNode; siteSettings?: ReactNode; accountSettings?: ReactNode; globalAdmin: boolean;
 }) {
   const router = useRouter();
   const path = pathname.replace(/\/$/, "");
@@ -70,12 +71,13 @@ export function Settings({ pathname, workspace, appearance, siteSettings, global
 
   const sections = settingsSections.filter(section => {
     if (section.key === "workspace" || section.key === "appearance") return true;
-    if (section.key === "site") return globalAdmin;
+    if (section.key === "site" || section.key === "account") return globalAdmin;
     return canAdmin(workspace);
   });
   const current = sections.find(section => section.href === path);
   const panels = {
     workspace: <WorkspaceSettings workspace={workspace} />,
+    account: accountSettings,
     appearance,
     site: <>{siteSettings}<PublishingDomainPanel workspace={workspace} /></>,
     service: <ServiceStatusPanel workspaceId={workspace.id} />,
@@ -85,7 +87,7 @@ export function Settings({ pathname, workspace, appearance, siteSettings, global
   };
 
   return <>
-    <Header title="系统设置" description={current?.key === "appearance" && !globalAdmin ? "调整此浏览器的显示模式。" : current?.description} />
+    <Header title={current?.key === "account" ? "账号设置" : "系统设置"} description={current?.key === "appearance" && !globalAdmin ? "调整此浏览器的显示模式。" : current?.description} />
     <div className="settings-layout">
       <nav className="panel settings-index" aria-label="设置分区">
         {sections.map(({ href, label, icon: Icon }) => <Link key={href} href={href} aria-current={href === current?.href ? "page" : undefined}>

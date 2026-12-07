@@ -27,6 +27,52 @@ test('the login form submits a username without requiring an email address', asy
   await expect(page.getByRole('heading', { name: '项目', exact: true })).toBeVisible();
 });
 
+test('the profile shortcut opens account settings and password changes return to login', async ({ page }) => {
+  let signedIn = true;
+  let username: string | null = null;
+  let passwordRequests = 0;
+  await page.route('**/api/v1/auth/account', route => route.fulfill({ json: { email: session.user.email, username } }));
+  await page.route('**/api/v1/auth/account/username', route => {
+    expect(route.request().postDataJSON()).toEqual({ username: 'new-ui-admin' });
+    username = 'new-ui-admin';
+    return route.fulfill({ json: { email: session.user.email, username } });
+  });
+  await page.route('**/api/v1/auth/account/password', route => {
+    passwordRequests++;
+    const body = route.request().postDataJSON();
+    if (body.currentPassword !== 'fixture-account-password') {
+      return route.fulfill({ status: 400, json: { message: '原密码不正确' } });
+    }
+    expect(body).toEqual({ currentPassword: 'fixture-account-password', newPassword: 'fixture-next-password' });
+    signedIn = false;
+    return route.fulfill({ json: { success: true } });
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openProjects(page, () => signedIn);
+  await page.getByRole('link', { name: '账号设置', exact: true }).click();
+  await expect(page).toHaveURL(/\/settings\/account$/);
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await page.getByLabel('登录用户名', { exact: true }).fill('new-ui-admin');
+  await page.getByRole('button', { name: '保存用户名' }).click();
+  await expect(page.getByText('用户名已更新')).toBeVisible();
+
+  const password = page.getByRole('region', { name: '修改密码' });
+  await password.getByLabel('原密码', { exact: true }).fill('wrong-password');
+  await password.getByLabel('新密码', { exact: true }).fill('fixture-next-password');
+  await password.getByLabel('确认新密码').fill('fixture-other-password');
+  await password.getByRole('button', { name: '保存密码' }).click();
+  await expect(password.getByRole('alert')).toHaveText('两次输入的新密码不一致');
+  expect(passwordRequests).toBe(0);
+  await password.getByLabel('确认新密码').fill('fixture-next-password');
+  await password.getByRole('button', { name: '保存密码' }).click();
+  await expect(password.getByRole('alert')).toHaveText('原密码不正确');
+  await password.getByLabel('原密码', { exact: true }).fill('fixture-account-password');
+  await password.getByRole('button', { name: '保存密码' }).click();
+  await expect(page.getByRole('heading', { name: '登录工作台' })).toBeVisible();
+  await expect(page.getByText('密码已更新，请重新登录')).toBeVisible();
+  expect(passwordRequests).toBe(2);
+});
+
 test('mobile navigation exposes the active route and returns keyboard focus when the menu closes', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await openProjects(page);
