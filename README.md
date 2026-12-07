@@ -128,12 +128,15 @@ pnpm db:deploy
 
 ## 生产部署
 
-支持 **Docker Compose** 和 **Debian 13 独立服务**两种部署方式。生产环境由 Nginx 提供 HTTPS 入口，Web 和 API 的本地端口保留在内网或回环地址。先配置部署环境的数据库密码、应用密钥、首次管理员和正式 `PUBLIC_ORIGIN`。
+支持 **Docker Compose** 和 **Debian 13 独立服务**两种部署方式。生产环境由 Nginx 提供 HTTPS 入口，Web 和 API 的本地端口保留在内网或回环地址。
+
+Linux 服务器安装 Docker Engine、Docker Compose、curl 和 OpenSSL 后，在解压后的项目目录运行一键脚本。
 
 ```bash
-docker compose --env-file /etc/560deploy/compose.env config --quiet
-docker compose --env-file /etc/560deploy/compose.env up --build --detach --wait
+sudo bash deploy.sh
 ```
+
+首次运行时输入控制台 HTTPS 地址和管理员邮箱。脚本在 `/etc/560deploy/compose.env` 保存初始配置，随后构建镜像、执行数据库迁移并检查服务状态。升级时沿用原配置文件及 Compose 项目名。[一键部署和升级参数](docs/OPERATIONS.md#一键部署)
 
 上线验收覆盖服务健康、真实发布和域名访问。
 

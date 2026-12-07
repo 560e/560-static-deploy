@@ -79,6 +79,24 @@ DNS_MANAGED_ZONES='[{"id":"cf-sites","workspaceId":"00000000-0000-4000-8000-0000
 
 `docker-compose.yml` 提供数据库、Redis、迁移、API、Worker 和 Web。Web 与 API 的宿主机端口仅绑定回环地址。API 与 Worker 共享作业产物存储，Worker 可访问获授权的托管服务。生产由宿主机的 Nginx 提供公网入口。
 
+### 一键部署
+
+部署包包含项目源码、依赖锁文件和 Compose 配置。在可访问镜像仓库、Debian 软件源及 npm 仓库的 Linux 服务器解压。准备 Docker Engine、支持 `up --wait-timeout` 的 Docker Compose、curl 和 OpenSSL。进入解压目录后运行脚本。
+
+```bash
+sudo bash deploy.sh
+```
+
+首次运行输入控制台 HTTPS Origin（如 `https://deploy.example.com`）和管理员邮箱。脚本生成数据库密码、应用密钥和管理员初始密码，以仅当前用户可读写的权限保存到 `/etc/560deploy/compose.env`。初始密码保存在其中的 `BOOTSTRAP_PASSWORD`，完成首次登录验收后清除该配置并重建 API 容器。
+
+也可以通过 `--origin` 和 `--admin-email` 提供首次配置。使用已有配置时，直接运行脚本或通过 `--env-file /path/to/compose.env` 指定文件，配置文件需放在源码目录之外。脚本使用项目目录下的 `docker-compose.override.yml`（如有），适合注入现有的自定义服务配置。
+
+Compose 项目名默认为 `560deploy`，安装在不同目录时仍会选择同一组数据卷。升级既有实例前做好备份，沿用原配置文件和原 Compose 项目名。已有实例名称不同则通过 `--project-name` 指定。如果项目已有容器或卷而原配置文件缺失，脚本会停止并提示恢复原配置。
+
+脚本先校验 Compose 配置并构建镜像，再启动服务，由迁移容器完成数据库迁移，最后验证本机 Web、API、PostgreSQL、Redis 和发布 Worker。公网入口需要使用已配置的 DNS 和 Nginx 证书。[Nginx 与 HTTPS](#nginx-与-https)
+
+### 手动部署
+
 在机密管理提供的 `/etc/560deploy/compose.env` 中设置 `POSTGRES_PASSWORD`、`PUBLIC_ORIGIN`、`APP_KEY` 和首次登录所需变量。按需选择 `STORAGE_DRIVER=s3` 并配置存储变量。项目目录执行以下命令。
 
 ```bash
