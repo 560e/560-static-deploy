@@ -47,10 +47,18 @@ function AccountUsageCard({ account, refresh, status, summary }: {
 }) {
   const nameId = useId();
   const shared = account.scope === "WORKSPACE";
+  const connection = <Status value={account.enabled ? account.connection : "DISABLED"} />;
   return <article className="provider-usage-card" aria-labelledby={nameId} data-shared={shared}>
     <header className="provider-usage-card-head">
-      <div className="provider-usage-identity"><ProviderMark provider={account.provider} /><div><h3 id={nameId}>{account.name}</h3><small>{providerNames[account.provider]}</small></div></div>
-      <Status value={account.enabled ? account.connection : "DISABLED"} />
+      <div className="provider-usage-identity">
+        <ProviderMark provider={account.provider} />
+        <div>
+          <h3 id={nameId}>{account.name}</h3>
+          {summary ? <div className="provider-usage-caption"><small>{providerNames[account.provider]}</small>{connection}</div>
+            : <small>{providerNames[account.provider]}</small>}
+        </div>
+      </div>
+      {!summary && connection}
     </header>
     <dl className="provider-usage-metrics">
       <div className="provider-usage-primary"><dt title={summary ? "本工作空间已发布项目" : undefined}>{summary ? "已发布项目" : "工作空间已发布"}</dt><dd>{count(account.published)}</dd></div>
@@ -64,8 +72,10 @@ function AccountUsageCard({ account, refresh, status, summary }: {
     <footer className="provider-usage-card-foot">
       {shared ? <small>共享账户 · 仅显示本工作空间用量</small> : <small>上次查询 <span>{account.observedAt
         ? <time dateTime={account.observedAt}>{formatDate(account.observedAt)}</time> : "尚未查询"}</span></small>}
-      {refresh && <button type="button" className="button secondary compact" onClick={refresh} disabled={status?.busy}>
-        <RefreshCw size={14} aria-hidden="true" className={status?.busy ? "spin" : undefined} />{status?.busy ? "刷新中" : "刷新用量"}
+      {refresh && <button type="button" className={"button secondary compact" + (summary ? " provider-usage-refresh" : "")}
+        title={summary ? "刷新用量" : undefined} onClick={refresh} disabled={status?.busy}>
+        <RefreshCw size={14} aria-hidden="true" className={status?.busy ? "spin" : undefined} />
+        <span className={summary ? "sr-only" : undefined}>{status?.busy ? "刷新中" : "刷新用量"}</span>
       </button>}
     </footer>
     {status?.error && status.observedAt === account.observedAt &&

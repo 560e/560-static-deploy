@@ -34,11 +34,19 @@ test('overview fits one desktop screen and opens release records within Projects
   await expect(page.getByRole('heading', { name: /发布趋势|项目速览/ })).toHaveCount(0);
   const usage = page.getByRole('region', { name: '托管账户用量' });
   await expect(usage.getByRole('article')).toHaveCount(3);
-  await expect.poll(() => page.evaluate(() => document.documentElement.scrollHeight)).toBeLessThanOrEqual(768);
+  await expect(usage.getByText('剩余名额')).toHaveCount(3);
+  for (const [width, height] of [[1366, 768], [1280, 720], [1024, 768], [390, 844]]) {
+    await page.setViewportSize({ width, height });
+    await expect.poll(() => page.evaluate(() => [
+      document.documentElement.scrollWidth, document.documentElement.scrollHeight,
+    ])).toEqual([width, height]);
+  }
+  await page.setViewportSize({ width: 1366, height: 768 });
 
   await usage.getByRole('link', { name: '全部用量' }).click();
   await expect(page).toHaveURL(/\/accounts\/usage$/);
   await expect(usage.getByRole('article')).toHaveCount(5);
+  await expect(usage.getByText('托管方可见项目', { exact: true })).toHaveCount(5);
   await page.goBack();
   await recent.getByRole('link', { name: '全部发布' }).click();
   await expect(page).toHaveURL(/\/projects\/releases$/);

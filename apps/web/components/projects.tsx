@@ -54,21 +54,23 @@ export function Dashboard({ workspace }: { workspace: Workspace }) {
         <ChevronRight className="dashboard-stat-arrow" size={15} aria-hidden="true" />
       </Link></li>)}
     </ul>
-    <section className="panel dashboard-recent" aria-label="近期发布">
-      <SectionHead title="近期发布" action={<TextLink href={releaseRecordsPath}>全部发布</TextLink>} />
-      <Problem message={result.error ?? result.data?.failure} retry={result.reload} />
-      {recent?.length ? <ul className="recent-release-list" role="list">{recent.slice(0, recentReleaseLimit).map(release => {
-        const provider = release.provider ?? release.target?.provider;
-        return <li key={release.id}><Link href={"/deployments/" + release.id}>
-          <strong>{release.project?.name ?? release.target?.name ?? "静态项目"}</strong>
-          <span className="recent-release-provider">{provider ? <><ProviderMark provider={provider} />{providerNames[provider]}</> : "—"}</span>
-          <time dateTime={release.createdAt}>{formatDate(release.createdAt)}</time>
-          <Status value={deploymentStatus(release)} />
-          <ArrowUpRight size={15} aria-hidden="true" />
-        </Link></li>;
-      })}</ul> : result.loading ? <Loading /> : recent && <p className="settings-empty">暂无发布记录</p>}
-    </section>
-    <ProviderUsage key={workspace.id} workspace={workspace} summary />
+    <div className="dashboard-details">
+      <section className="panel dashboard-recent" aria-label="近期发布">
+        <SectionHead title="近期发布" action={<TextLink href={releaseRecordsPath}>全部发布</TextLink>} />
+        <Problem message={result.error ?? result.data?.failure} retry={result.reload} />
+        {recent?.length ? <ul className="recent-release-list" role="list">{recent.slice(0, recentReleaseLimit).map(release => {
+          const provider = release.provider ?? release.target?.provider;
+          return <li key={release.id}><Link href={"/deployments/" + release.id}>
+            <strong>{release.project?.name ?? release.target?.name ?? "静态项目"}</strong>
+            <span className="recent-release-provider">{provider ? <><ProviderMark provider={provider} />{providerNames[provider]}</> : "—"}</span>
+            <time dateTime={release.createdAt}>{formatDate(release.createdAt)}</time>
+            <Status value={deploymentStatus(release)} />
+            <ArrowUpRight size={15} aria-hidden="true" />
+          </Link></li>;
+        })}</ul> : result.loading ? <Loading /> : recent && <p className="settings-empty">暂无发布记录</p>}
+      </section>
+      <ProviderUsage key={workspace.id} workspace={workspace} summary />
+    </div>
   </div>;
 }
 
