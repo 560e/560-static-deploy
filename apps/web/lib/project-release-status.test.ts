@@ -1,16 +1,27 @@
 import { expect, test } from "vitest";
 import { projectReleaseStatus } from "./project-release-status";
 
-test("classifies a confirmed publication and a project that has never run", () => {
+test("distinguishes a verified public address or live version from a successful release attempt", () => {
   expect(projectReleaseStatus([])).toBe("unpublished");
-  expect(projectReleaseStatus([{ currentVersionId: "version-1" }])).toBe("success");
+  expect(projectReleaseStatus([], true)).toBe("online");
+  expect(projectReleaseStatus([{ currentVersionId: "version-1" }])).toBe("online");
   expect(projectReleaseStatus([{ deployments: [{ status: "SUCCESS", finishedAt: "2026-12-03" }] }])).toBe("success");
 });
 
-test("shows a failure or automatic reconciliation even when another deployment succeeded", () => {
+test("keeps the project online when a formal release is live and another attempt fails or is pending", () => {
   const successful = { currentVersionId: "version-1" };
-  expect(projectReleaseStatus([successful, { deployments: [{ status: "FAILED" }] }])).toBe("failed");
-  expect(projectReleaseStatus([successful, { deployments: [{ status: "UNKNOWN", finishedAt: null }] }])).toBe("reconciling");
+  const failed = { deployments: [{ status: "FAILED" }] };
+  expect(projectReleaseStatus([successful, failed])).toBe("online");
+  expect(projectReleaseStatus([{ ...successful, ...failed }])).toBe("online");
+  expect(projectReleaseStatus([successful, { deployments: [{ status: "UNKNOWN", finishedAt: null }] }])).toBe("online");
+  expect(projectReleaseStatus([failed], true)).toBe("online");
+  expect(projectReleaseStatus([{ ...successful, remoteState: "DELETED" }, failed])).toBe("failed");
+});
+
+test("reports the target error or in-progress state when the project has no live release", () => {
+  const successful = { currentVersionId: "version-1" };
+  expect(projectReleaseStatus([{ deployments: [{ status: "FAILED" }] }])).toBe("failed");
+  expect(projectReleaseStatus([{ deployments: [{ status: "UNKNOWN", finishedAt: null }] }])).toBe("reconciling");
   expect(projectReleaseStatus([{ deployments: [{ status: "UNKNOWN", finishedAt: "2026-12-03" }] }])).toBe("unknown");
   expect(projectReleaseStatus([{ deployments: [{ status: "CANCELED" }] }])).toBe("canceled");
   expect(projectReleaseStatus([{ deployments: [{ status: "VERIFYING" }] }])).toBe("verifying");

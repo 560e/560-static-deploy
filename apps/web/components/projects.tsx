@@ -5,8 +5,8 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Activity, Archive, ArrowLeft, ArrowRight, ArrowUpRight, CheckCircle2, ChevronRight, CircleMinus, CircleX, Clock3, Cloud, CloudOff, Download, Flag, Folder, Globe2, HardDrive, Layers3, LayoutGrid, List, Plus, RefreshCw, Search, Server, Trash2, TriangleAlert, X } from "lucide-react";
 import { type FormEvent, useCallback, useId, useState } from "react";
 import { api, downloadVersion, errorText, items, useDeploymentUpdates, useResource } from "../lib/api";
-import { canAdmin, canWrite, defaultProjectType, deploymentActive, deploymentStatus, formatBytes, formatDate, providerNames, webUrl, type Deployment, type Domain, type Project, type Stats, type Target, type Version, type Workspace } from "../lib/models";
-import { projectReleaseStatus } from "../lib/project-release-status";
+import { canAdmin, canWrite, defaultProjectType, deploymentActive, deploymentStatus, formatBytes, formatDate, providerNames, webUrl, type Deployment, type Domain, type Project, type ProviderId, type Stats, type Target, type Version, type Workspace } from "../lib/models";
+import { hasPublishedVersion, projectReleaseStatus, targetReleaseStatus, type ProjectReleaseStatus } from "../lib/project-release-status";
 import { DeploymentTable } from "./deployments";
 import { GitHubSource } from "./github-source";
 import { ProjectBackendPanel } from "./project-backend";
@@ -83,6 +83,7 @@ function ProjectCover({ source }: { source?: string | null }) {
 }
 
 const projectReleaseLabels = {
+  online: { label: "已上线", icon: CheckCircle2, tone: "success" },
   success: { label: "发布成功", icon: CheckCircle2, tone: "success" },
   failed: { label: "发布失败", icon: CircleX, tone: "danger" },
   unknown: { label: "状态待确认", icon: TriangleAlert, tone: "warning" },
@@ -94,9 +95,26 @@ const projectReleaseLabels = {
   unpublished: { label: "未发布", icon: Cloud, tone: "neutral" },
 };
 
-function ProjectReleaseIndicator({ project }: { project: Project }) {
-  const { label, icon: Icon, tone } = projectReleaseLabels[projectReleaseStatus(project.targets)];
+function ProjectReleaseIndicator({ status }: { status: ProjectReleaseStatus }) {
+  const { label, icon: Icon, tone } = projectReleaseLabels[status];
   return <span className={"status " + tone}><Icon size={14} aria-hidden="true" />{label}</span>;
+}
+
+function ProjectPlatforms({ targets }: { targets: Project["targets"] }) {
+  const platforms = new Map<string, { provider: ProviderId; status: ReturnType<typeof targetReleaseStatus> }>();
+  for (const target of targets ?? []) {
+    if (!target.provider) continue;
+    const status = targetReleaseStatus(target);
+    platforms.set(target.provider + ":" + status, { provider: target.provider, status });
+  }
+  if (!platforms.size) return null;
+
+  return <ul className="project-platforms" aria-label="发布平台" role="list">
+    {[...platforms].map(([key, { provider, status }]) => <li key={key}>
+      <ProviderLabel provider={provider} />
+      <ProjectReleaseIndicator status={status} />
+    </li>)}
+  </ul>;
 }
 
 function ProjectPublishedLinks({ project }: { project: Project }) {
@@ -109,7 +127,7 @@ function ProjectPublishedLinks({ project }: { project: Project }) {
   };
   add(project.unifiedPublicUrl);
   for (const target of project.targets ?? []) {
-    if (target.currentVersionId && (!target.remoteState || target.remoteState === "ACTIVE")) add(target.url);
+    if (hasPublishedVersion(target)) add(target.url);
   }
   if (!addresses.size) return null;
 
@@ -165,8 +183,12 @@ export function Projects({ workspace }: { workspace: Workspace }) {
           <span>{project.projectType ?? defaultProjectType}<span aria-hidden="true"> · </span>{project.routing === "SPA" ? "SPA 路由" : "静态路由"}</span>
           {(project.updatedAt ?? project.createdAt) && <time dateTime={project.updatedAt ?? project.createdAt}>{formatDate(project.updatedAt ?? project.createdAt)}</time>}
         </div>
-        <div className="project-catalog-state"><ProjectReleaseIndicator project={project} />{project.archivedAt && <Status value="ARCHIVED" />}<ChevronRight size={17} aria-hidden="true" /></div>
+        <div className="project-catalog-state">
+          <ProjectReleaseIndicator status={projectReleaseStatus(project.targets, Boolean(webUrl(project.unifiedPublicUrl)))} />
+          {project.archivedAt && <Status value="ARCHIVED" />}<ChevronRight size={17} aria-hidden="true" />
+        </div>
       </Link>
+      <ProjectPlatforms targets={project.targets} />
       {view === "cards" && <ProjectPublishedLinks project={project} />}
     </li>)}</ul> : loading ? <Loading /> : data && <section className="panel"><Empty title={query || filter !== "active" ? "没有匹配的项目" : "暂无项目"} description={query ? "调整搜索词或项目状态后重试。" : undefined} action={!query && filter === "active" && canWrite(workspace) && <Go href="/projects/new" kind="primary"><Plus size={17} />新建项目</Go>} icon={Folder} /></section>}
   </div>;

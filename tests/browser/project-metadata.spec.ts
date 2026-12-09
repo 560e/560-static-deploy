@@ -115,6 +115,48 @@ test('project cards open deduplicated live addresses in a new tab and keep proje
   await published.close();
 });
 
+test('the project list shows a live site alongside individual hosting results', async ({ page }) => {
+  await login(page);
+  const unified = 'https://demo.example.test/vitep/';
+  await page.route('**/api/v1/projects/*/home-image', route => route.fulfill({ status: 204 }));
+  await page.route('**/api/v1/projects', route => route.fulfill({ json: { items: [
+    {
+      id: projectId, name: 'VitePress 文档验收', slug: 'vitepress', routing: 'STATIC', unifiedPublicUrl: unified,
+      targets: [
+        { provider: 'cloudflare-pages', deployments: [{ status: 'UNKNOWN', finishedAt: null }] },
+        { provider: 'cloudflare-workers', deployments: [{ status: 'VERIFYING' }] },
+        { provider: 'vercel', deployments: [{ status: 'FAILED' }] },
+        { provider: 'tencent-edgeone', currentVersionId: 'live', deployments: [{ status: 'SUCCESS' }] },
+      ],
+    },
+    {
+      id: 'failed', name: '仅发布失败的站点', slug: 'failed', routing: 'STATIC',
+      targets: [{ provider: 'vercel', deployments: [{ status: 'FAILED' }] }],
+    },
+  ] } }));
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/projects');
+  const project = page.getByRole('link', { name: /VitePress 文档验收/ });
+  const card = page.getByRole('list', { name: '项目卡片' }).getByRole('listitem').filter({ has: project });
+  const platforms = card.getByRole('list', { name: '发布平台' });
+  await expect(project.getByText('已上线', { exact: true })).toBeVisible();
+  await expect(project.getByText('发布失败', { exact: true })).toHaveCount(0);
+  await expect(platforms.getByRole('listitem').filter({ hasText: 'Vercel' })).toContainText('发布失败');
+  await expect(platforms.getByRole('listitem').filter({ hasText: '腾讯云 EdgeOne' })).toContainText('发布成功');
+  await expect(platforms.getByRole('listitem').filter({ hasText: 'Cloudflare Pages' })).toContainText('自动核对中');
+  await expect(platforms.getByRole('listitem').filter({ hasText: 'Cloudflare Workers' })).toContainText('验证中');
+  await expect(card.getByRole('list', { name: '发布地址' }).getByRole('link')).toHaveAttribute('href', unified);
+  await expect(page.getByRole('link', { name: /仅发布失败的站点/ }).getByText('发布失败', { exact: true })).toBeVisible();
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+
+  await page.getByRole('button', { name: '列表视图' }).click();
+  const row = page.getByRole('list', { name: '项目列表' }).getByRole('listitem').filter({ has: project });
+  await expect(project.getByText('已上线', { exact: true })).toBeVisible();
+  await expect(row.getByRole('list', { name: '发布平台' })).toContainText('Vercel');
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+});
+
 test('project overview compares active target versions with the latest saved artifact', async ({ page }) => {
   await login(page);
   await page.route(projectPath, route => route.fulfill({ json: { id: projectId, name: '版本比较', slug: 'version-compare', routing: 'STATIC' } }));

@@ -1,4 +1,7 @@
+import type { ProviderId } from "./models";
+
 export type ProjectReleaseTarget = {
+  provider?: ProviderId;
   currentVersionId?: string | null;
   url?: string | null;
   remoteState?: string;
@@ -6,9 +9,14 @@ export type ProjectReleaseTarget = {
 };
 
 const priority = ["failed", "unknown", "reconciling", "verifying", "publishing", "canceled", "success", "removed", "unpublished"] as const;
-export type ProjectReleaseStatus = typeof priority[number];
+type TargetReleaseStatus = typeof priority[number];
+export type ProjectReleaseStatus = "online" | TargetReleaseStatus;
 
-function targetStatus(target: ProjectReleaseTarget): ProjectReleaseStatus {
+export function hasPublishedVersion(target: ProjectReleaseTarget) {
+  return Boolean(target.currentVersionId && (!target.remoteState || target.remoteState === "ACTIVE"));
+}
+
+export function targetReleaseStatus(target: ProjectReleaseTarget): TargetReleaseStatus {
   if (target.remoteState === "DELETED") return "removed";
   if (target.remoteState === "DELETING") return "publishing";
   if (target.remoteState === "UNKNOWN") return "unknown";
@@ -25,7 +33,8 @@ function targetStatus(target: ProjectReleaseTarget): ProjectReleaseStatus {
   }
 }
 
-export function projectReleaseStatus(targets: readonly ProjectReleaseTarget[] = []): ProjectReleaseStatus {
-  const statuses = new Set(targets.map(targetStatus));
+export function projectReleaseStatus(targets: readonly ProjectReleaseTarget[] = [], hasUnifiedAddress = false): ProjectReleaseStatus {
+  if (hasUnifiedAddress || targets.some(hasPublishedVersion)) return "online";
+  const statuses = new Set(targets.map(targetReleaseStatus));
   return priority.find(status => statuses.has(status)) ?? "unpublished";
 }
