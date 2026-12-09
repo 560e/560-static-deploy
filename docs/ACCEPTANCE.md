@@ -251,3 +251,16 @@ Workers V1 浏览器交互和回滚待复测。EdgeOne、R2、域名、Docker �
 
 - Edge 检查 1440、1024、768 和 390 像素视口的深浅色概览、移动端设置导航、登录页主题切换以及刷新后的主题保留。23 项浏览器回归通过，195 项自动化测试通过，1 项跳过。构建、类型检查与 ESLint 通过。
 - Demo 部署 `48c033a`。公网登录页返回 HTTPS 200，验证了主题切换、微信扫码入口和匿名访问头像接口返回 401。数据库、Redis 和发布 Worker 均健康，已有项目地址跳转后返回 HTTPS 200。服务器仅保留当前发布目录和镜像标签。
+
+## 2026-12-09 · VuePress 与 VitePress 统一地址验收
+
+使用 VuePress 2.0.0-rc.33 官方文档模板和本地搜索插件，以及 VitePress 1.6.4 自带示例和默认主题本地搜索。按各自的统一地址配置 `base` 后构建，使用 ZIP 上传和静态路由正式发布。两个统一地址的首页均返回 HTTPS 200，入口 SHA-256 与构建产物一致。
+
+| 样例 | 托管目标 | 首页与内页刷新 | Edge 搜索验收 |
+| --- | --- | --- | --- |
+| [VuePress](https://demo.560e.com/vuep2/) | Cloudflare Pages，远程部署 `f18725d5…96e0` | 首页可进入 [Get Started](https://demo.560e.com/vuep2/get-started.html)，刷新返回 200 | 搜索 `Configuration` 后点击结果，打开内页对应锚点 |
+| [VitePress](https://demo.560e.com/vitep/) | 腾讯云 EdgeOne | 首页可进入 [Markdown Examples](https://demo.560e.com/vitep/markdown-examples.html)，刷新返回 200 | 点击搜索按钮后输入框未出现，控制台报告 `localStorage` 和 `sessionStorage` 被沙箱限制 |
+
+同一份 VitePress 构建产物在本地对照测试中成功搜索 `Runtime API Examples` 并跳转到结果。使用与控制台一致的沙箱响应头时复现搜索失败。VuePress 在控制台同域下也报告本地存储受限制，本轮实测搜索仍成功。
+
+VitePress 的初次 Cloudflare Pages 请求返回待核对，按目标查询暂未找到远程项目。Cloudflare Workers 已确认远程部署 `acbe7da…9d79`，本地读取入口的 SHA-256 与构建产物一致，Demo 服务器探测 `workers.dev` 时超时。Vercel 返回暂不可用并进入重试。统一地址的浏览器验收使用最终完成验证的 EdgeOne 发布。
