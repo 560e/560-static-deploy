@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Activity, Archive, ArrowLeft, ArrowRight, ArrowUpRight, CheckCircle2, ChevronRight, CircleMinus, CircleX, Clock3, Cloud, CloudOff, Download, Flag, Folder, Globe2, HardDrive, Layers3, LayoutGrid, List, Plus, RefreshCw, Search, Trash2, TriangleAlert, X } from "lucide-react";
+import { Activity, Archive, ArrowLeft, ArrowRight, ArrowUpRight, CheckCircle2, ChevronRight, CircleMinus, CircleX, Clock3, Cloud, CloudOff, Download, Flag, Folder, Globe2, HardDrive, Layers3, LayoutGrid, List, Plus, RefreshCw, Search, Server, Trash2, TriangleAlert, X } from "lucide-react";
 import { type FormEvent, useCallback, useId, useState } from "react";
 import { api, downloadVersion, errorText, items, useDeploymentUpdates, useResource } from "../lib/api";
 import { canAdmin, canWrite, defaultProjectType, deploymentActive, deploymentStatus, formatBytes, formatDate, providerNames, webUrl, type Deployment, type Domain, type Project, type Stats, type Target, type Version, type Workspace } from "../lib/models";
@@ -40,34 +40,33 @@ export function Dashboard({ workspace }: { workspace: Workspace }) {
   useDeploymentUpdates(workspace.id, result.reload, Boolean(recent?.some(deploymentActive)));
   const writable = canWrite(workspace);
   const statCards = [
-    { name: "静态项目", value: stats?.projects, link: "/projects" },
-    { name: "已上线项目", value: stats?.online, link: "/projects" },
-    { name: "已连接账户", value: stats?.connectedAccounts, link: "/accounts" },
-    { name: "发布次数", value: stats?.deployments, link: releaseRecordsPath }
+    { name: "静态项目", value: stats?.projects, link: "/projects", Icon: Folder },
+    { name: "已上线项目", value: stats?.online, link: "/projects", Icon: Globe2 },
+    { name: "已连接账户", value: stats?.connectedAccounts, link: "/accounts", Icon: Server },
+    { name: "发布次数", value: stats?.deployments, link: releaseRecordsPath, Icon: Activity },
   ];
   return <div className="page-column project-dashboard">
     <Header title="工作台概览" description={workspace.name} actions={writable && <Go href="/deployments/new" kind="primary">开始发布<ArrowRight size={16} /></Go>} />
-    <section className="panel dashboard-command" aria-label="工作空间概况">
-      <ul className="dashboard-summary" aria-label="工作空间统计" role="list">
-        {statCards.map(({ name, value, link }) => <li key={name}><Link href={link} className="dashboard-stat">
-          <span><span className="stat-name">{name}</span><strong>{value?.toLocaleString("zh-CN") ?? "—"}</strong></span>
-          <ChevronRight size={15} aria-hidden="true" />
-        </Link></li>)}
-      </ul>
-      <div className="dashboard-recent" role="region" aria-label="近期发布">
-        <SectionHead title="近期发布" action={<TextLink href={releaseRecordsPath}>全部发布</TextLink>} />
-        <Problem message={result.error ?? result.data?.failure} retry={result.reload} />
-        {recent?.length ? <ul className="recent-release-list" role="list">{recent.slice(0, recentReleaseLimit).map(release => {
-          const provider = release.provider ?? release.target?.provider;
-          return <li key={release.id}><Link href={"/deployments/" + release.id}>
-            <strong>{release.project?.name ?? release.target?.name ?? "静态项目"}</strong>
-            <span className="recent-release-provider">{provider ? providerNames[provider] : "—"}</span>
-            <time dateTime={release.createdAt}>{formatDate(release.createdAt)}</time>
-            <Status value={deploymentStatus(release)} />
-            <ArrowUpRight size={15} aria-hidden="true" />
-          </Link></li>;
-        })}</ul> : result.loading ? <Loading /> : recent && <p className="settings-empty">暂无发布记录</p>}
-      </div>
+    <ul className="dashboard-summary" aria-label="工作空间统计" role="list">
+      {statCards.map(({ name, value, link, Icon }) => <li key={name}><Link href={link} className="panel dashboard-stat">
+        <span className="dashboard-stat-label"><Icon size={15} aria-hidden="true" /><span className="stat-name">{name}</span></span>
+        <strong>{value?.toLocaleString("zh-CN") ?? "—"}</strong>
+        <ChevronRight className="dashboard-stat-arrow" size={15} aria-hidden="true" />
+      </Link></li>)}
+    </ul>
+    <section className="panel dashboard-recent" aria-label="近期发布">
+      <SectionHead title="近期发布" action={<TextLink href={releaseRecordsPath}>全部发布</TextLink>} />
+      <Problem message={result.error ?? result.data?.failure} retry={result.reload} />
+      {recent?.length ? <ul className="recent-release-list" role="list">{recent.slice(0, recentReleaseLimit).map(release => {
+        const provider = release.provider ?? release.target?.provider;
+        return <li key={release.id}><Link href={"/deployments/" + release.id}>
+          <strong>{release.project?.name ?? release.target?.name ?? "静态项目"}</strong>
+          <span className="recent-release-provider">{provider ? <><ProviderMark provider={provider} />{providerNames[provider]}</> : "—"}</span>
+          <time dateTime={release.createdAt}>{formatDate(release.createdAt)}</time>
+          <Status value={deploymentStatus(release)} />
+          <ArrowUpRight size={15} aria-hidden="true" />
+        </Link></li>;
+      })}</ul> : result.loading ? <Loading /> : recent && <p className="settings-empty">暂无发布记录</p>}
     </section>
     <ProviderUsage key={workspace.id} workspace={workspace} summary />
   </div>;

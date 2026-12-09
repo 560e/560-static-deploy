@@ -89,7 +89,6 @@
 }
 .service-status-list > div { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 7px 10px; background: var(--raised); }
 .service-status-list dd { margin-top: 0; }
-.login-form-wrap .field-group { padding: 11px 13px 13px; }
 
 @media (max-width: 1000px) {
   .page-columns, .page-columns.equal-columns { grid-template-columns: minmax(0, 1fr); }

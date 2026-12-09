@@ -67,7 +67,15 @@ const credentials = z.object({
   password: z.string().min(1, "请输入密码。").max(128, "密码最多 128 个字符。"),
 });
 
-function Login({ settings, notice, onSuccess }: { settings: SiteSettings; notice: string; onSuccess(session: Session): void }) {
+function ThemeToggle({ onToggle }: { onToggle(): void }) {
+  return <button type="button" className="icon-button" title="切换显示主题" aria-label="切换显示主题" onClick={onToggle}>
+    <Sun size={18} className="theme-sun" aria-hidden="true" /><Moon size={18} className="theme-moon" aria-hidden="true" />
+  </button>;
+}
+
+function Login({ settings, notice, onToggleTheme, onSuccess }: {
+  settings: SiteSettings; notice: string; onToggleTheme(): void; onSuccess(session: Session): void;
+}) {
   const sso = useSso("LOGIN");
   const router = useRouter();
   const { register, handleSubmit, setError, formState: { errors, isSubmitting } } = useForm<z.input<typeof credentials>, unknown, z.output<typeof credentials>>({
@@ -87,7 +95,7 @@ function Login({ settings, notice, onSuccess }: { settings: SiteSettings; notice
   });
   return <main className="login">
     <div className="login-main">
-      <Brand large settings={settings} />
+      <header className="login-brand"><Brand settings={settings} /><ThemeToggle onToggle={onToggleTheme} /></header>
       <div className="login-form-wrap">
         <h1>{sso.pendingScan ? "绑定微信并登录" : "登录工作台"}</h1>
         <p>{sso.pendingScan ? "微信验证已完成。请用已注册的工作台账号和密码完成绑定。" : "管理你的静态站点、版本和托管目标。"}</p>
@@ -96,7 +104,7 @@ function Login({ settings, notice, onSuccess }: { settings: SiteSettings; notice
           <Problem message={sso.problem} />
           <form className="stack" noValidate onSubmit={submit}>
             <fieldset className="field-group">
-              <legend>工作台账号</legend>
+              <legend className="sr-only">工作台账号</legend>
               <div className="field-group-body">
                 <Field label="邮箱或用户名"><input required aria-invalid={Boolean(errors.account)} autoComplete="username" autoCapitalize="none" spellCheck={false} placeholder="输入邮箱或用户名" {...register("account")} /></Field>
                 <Field label="密码"><input type="password" required aria-invalid={Boolean(errors.password)} autoComplete="current-password" placeholder="输入密码" {...register("password")} /></Field>
@@ -117,9 +125,9 @@ function Login({ settings, notice, onSuccess }: { settings: SiteSettings; notice
       <div className="login-pipeline" data-enter>
         <h2>发布流程</h2>
         <ol>
-          <li><PackageOpen aria-hidden="true" /><span><strong>导入站点</strong><small>上传静态文件或连接 GitHub</small></span></li>
-          <li><Layers3 aria-hidden="true" /><span><strong>管理版本</strong><small>保留每次发布的站点产物</small></span></li>
-          <li><Globe2 aria-hidden="true" /><span><strong>发布与验证</strong><small>选择托管平台，验证公网 HTTPS</small></span></li>
+          <li><span className="login-pipeline-mark"><PackageOpen size={17} aria-hidden="true" /></span><span><strong>导入站点</strong><small>上传静态文件或连接 GitHub</small></span></li>
+          <li><span className="login-pipeline-mark"><Layers3 size={17} aria-hidden="true" /></span><span><strong>管理版本</strong><small>保留每次发布的站点产物</small></span></li>
+          <li><span className="login-pipeline-mark"><Globe2 size={17} aria-hidden="true" /></span><span><strong>发布与验证</strong><small>选择托管平台，验证公网 HTTPS</small></span></li>
         </ol>
       </div>
     </aside>
@@ -225,6 +233,10 @@ export function Workbench({ initialSiteSettings, initialSession, initialWorkspac
     else localStorage.setItem("560deploy-theme", value);
   }
 
+  function toggleTheme() {
+    pickTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark");
+  }
+
   function selectWorkspace(value: string) {
     localStorage.setItem("560deploy-workspace", value);
     writeWorkspacePreference(value);
@@ -268,7 +280,7 @@ export function Workbench({ initialSiteSettings, initialSession, initialWorkspac
   if (session === undefined || (session && session.workspaces.length > 1 && workspaceId === undefined)) {
     return <>{documentMetadata}<main className="loading-screen">{sessionError ? <Problem message={sessionError} retry={() => void refreshSession()} /> : <Loading label="正在连接工作台" />}</main></>;
   }
-  if (session === null) return <>{documentMetadata}<Login settings={settings} notice={loginNotice} onSuccess={result => {
+  if (session === null) return <>{documentMetadata}<Login settings={settings} notice={loginNotice} onToggleTheme={toggleTheme} onSuccess={result => {
     setLoginNotice("");
     setSession(result);
     router.refresh();
@@ -351,9 +363,7 @@ export function Workbench({ initialSiteSettings, initialSession, initialWorkspac
     </aside>
     <div className="body-area" inert={menuOpen}>
       <header className="topbar"><div className="breadcrumbs"><Link href="/" className="crumb-root"><LayoutGrid size={15} aria-hidden="true" />工作台</Link><ChevronRight className="divider-crumb" size={13} aria-hidden="true" /><span>{title}</span></div><div className="top-actions">
-        <button className="icon-button" title="切换显示主题" aria-label="切换显示主题" onClick={() => pickTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark")}>
-          <Sun size={18} className="theme-sun" /><Moon size={18} className="theme-moon" />
-        </button>
+        <ThemeToggle onToggle={toggleTheme} />
         <Link href="/settings/account" className="icon-button" aria-label="账号设置" title="账号设置">{avatar || <CircleUserRound size={20} />}</Link>
       </div></header>
       <main className="content" id="main-content" data-view={parts[0] ?? "overview"} tabIndex={-1} key={workspace.id}>{logoutError && <Problem message={logoutError} />}{screen}</main>
