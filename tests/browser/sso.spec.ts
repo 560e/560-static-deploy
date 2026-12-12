@@ -202,11 +202,15 @@ test('scan-only hides the password form even for a previous bind URL', async ({ 
   await expect(page.getByRole('region', { name: '微信公众号扫码登录' })).toBeVisible();
 });
 
-test('scan-only shows and refreshes the QR on Demo and signs in there', async ({ page, baseURL }) => {
+test('scan-only keeps the QR on the left and signs in without reloading', async ({ page, baseURL }) => {
   const options = { passwordLoginEnabled: false, session: undefined as typeof memberSession | undefined };
   await stubSso(page, options);
   let expired = false;
   const requests: string[] = [];
+  const documentRequests: string[] = [];
+  page.on('request', request => {
+    if (request.isNavigationRequest() && request.frame() === page.mainFrame()) documentRequests.push(request.url());
+  });
   await page.route('**/api/v1/auth/sso/start', route => {
     requests.push('redirect');
     return route.fulfill({ json: { authorizationUrl } });
@@ -235,6 +239,10 @@ test('scan-only shows and refreshes the QR on Demo and signs in there', async ({
   await page.goto('/');
   const qr = page.getByRole('img', { name: '五六零人工智能微信公众号登录二维码' });
   await expect(qr).toHaveAttribute('src', image + '1');
+  const panel = page.getByRole('region', { name: '微信公众号扫码登录' });
+  await expect(panel.getByText('五六零人工智能', { exact: true })).toBeVisible();
+  const [qrBox, artBox] = await Promise.all([qr.boundingBox(), page.getByRole('complementary', { name: '发布流程' }).boundingBox()]);
+  expect(qrBox!.x + qrBox!.width).toBeLessThan(artBox!.x);
   await expect(page.getByLabel('邮箱或用户名')).toHaveCount(0);
   await expect(page.getByLabel('密码')).toHaveCount(0);
   allowExpiry = true;
@@ -243,6 +251,7 @@ test('scan-only shows and refreshes the QR on Demo and signs in there', async ({
   authorized = true;
   await expect(page.getByRole('navigation', { name: '主导航' })).toBeVisible();
   await expect(page).toHaveURL(new URL('/', baseURL).href);
+  expect(documentRequests).toEqual([new URL('/', baseURL).href]);
   expect(requests).not.toContain('redirect');
   expect(requests).toContain('qr-1');
   expect(requests.filter(state => state === 'qr-2').length).toBeGreaterThanOrEqual(2);

@@ -5,6 +5,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "next/navigation";
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { api, ApiError, errorText, useResource } from "../lib/api";
+import type { Session } from "../lib/models";
 import { Button } from "./button";
 import { Field, Loading, Problem, SectionHead } from "./ui";
 
@@ -89,7 +90,9 @@ export function useSso(mode: SsoMode) {
 type LoginQr = { state: string; imageUrl: string; expiresIn: number };
 type ScanStatus = "waiting" | "awaiting_authorization" | "expired" | "signed_in" | "unlinked" | "failed";
 
-export function InlineWechatLogin() {
+export function InlineWechatLogin({ onSuccess, onPolicyChange }: {
+  onSuccess(session: Session): void; onPolicyChange(): void;
+}) {
   const [refresh, setRefresh] = useState(0);
   const [qr, setQr] = useState<LoginQr>();
   const [status, setStatus] = useState("");
@@ -100,6 +103,31 @@ export function InlineWechatLogin() {
     const request = new AbortController();
     const { signal } = request;
     let timer: ReturnType<typeof setTimeout>;
+
+    function reloadPolicy() {
+      setQr(undefined);
+      setStatus("");
+      setProblem("登录方式已更新，请重新获取二维码。");
+      onPolicyChange();
+    }
+
+    async function completeLogin() {
+      setQr(undefined);
+      setImageFailed(false);
+      setStatus("正在登录…");
+      try {
+        const session = await api<Session>("/auth/session", undefined, { signal });
+        if (!signal.aborted) onSuccess(session);
+      } catch (error) {
+        if (signal.aborted) return;
+        if (error instanceof ApiError && error.status === 401) {
+          setStatus("");
+          setProblem("登录会话未建立，请重新扫码。");
+          return;
+        }
+        timer = setTimeout(() => void completeLogin(), 4000);
+      }
+    }
 
     async function create() {
       setQr(undefined);
@@ -115,7 +143,7 @@ export function InlineWechatLogin() {
         timer = setTimeout(() => void poll(issued.state, expiresAt), 2000);
       } catch (error) {
         if (signal.aborted) return;
-        if (error instanceof ApiError && error.status === 409) return window.location.reload();
+        if (error instanceof ApiError && error.status === 409) return reloadPolicy();
         setStatus("");
         setProblem("暂时无法获取微信二维码，请重试。");
       }
@@ -125,7 +153,7 @@ export function InlineWechatLogin() {
       try {
         const { status } = await api<{ status: ScanStatus }>(ssoPath + "/qr/status", undefined, { body: { state }, signal });
         if (signal.aborted) return;
-        if (status === "signed_in") return window.location.reload();
+        if (status === "signed_in") return void completeLogin();
         if (status === "expired" || (status === "waiting" && performance.now() >= expiresAt)) return void create();
         if (status === "unlinked" || status === "failed") {
           setQr(undefined);
@@ -137,7 +165,7 @@ export function InlineWechatLogin() {
         timer = setTimeout(() => void poll(state, expiresAt), 2000);
       } catch (error) {
         if (signal.aborted) return;
-        if (error instanceof ApiError && error.status === 409) return window.location.reload();
+        if (error instanceof ApiError && error.status === 409) return reloadPolicy();
         if (performance.now() >= expiresAt) return void create();
         setStatus("正在重新连接扫码服务…");
         timer = setTimeout(() => void poll(state, expiresAt), 4000);
@@ -146,13 +174,14 @@ export function InlineWechatLogin() {
 
     void create();
     return () => { request.abort(); clearTimeout(timer); };
-  }, [refresh]);
+  }, [onPolicyChange, onSuccess, refresh]);
 
   return <section className="login-qr" aria-label="微信公众号扫码登录">
     {qr && !imageFailed && <div className="login-qr-image">
       <img src={qr.imageUrl} alt="五六零人工智能微信公众号登录二维码" width={200} height={200}
         referrerPolicy="no-referrer" onError={() => setImageFailed(true)} />
     </div>}
+    <p className="login-qr-account">公众号 · <strong>五六零人工智能</strong></p>
     {(imageFailed || problem) && <Problem message={imageFailed ? "二维码图片加载失败，请重新获取。" : problem} />}
     <div role="status" aria-live="polite">{!imageFailed && status}</div>
     {qr && !imageFailed && <p>用微信扫一扫，按提示关注公众号并打开授权链接。二维码过期后自动更新。</p>}

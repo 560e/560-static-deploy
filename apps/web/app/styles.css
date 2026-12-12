@@ -403,11 +403,11 @@ select.select-control { width: auto; max-width: 100%; min-height: var(--field-he
 .live-indicator { display: flex; align-items: center; gap: 6px; color: var(--good); font-size: 12px; }
 
 .login { display: grid; min-height: 100svh; grid-template-columns: minmax(344px, 5fr) minmax(0, 6fr); padding: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left); background: var(--surface); }
-.login.login-scan-only { grid-template-columns: minmax(0,1fr); }
-.login-qr { display: grid; justify-items: center; gap: 12px; text-align: center; }
+.login-qr { display: grid; justify-items: center; gap: 10px; padding-block-start: 16px; text-align: center; }
 .login-qr-image { padding: 10px; border: 1px solid var(--line); border-radius: var(--radius); background: #fff; }
 .login-qr-image img { display: block; width: min(200px, 55vw); height: auto; aspect-ratio: 1; }
 .login-qr p { margin: 0; max-width: 28ch; color: var(--muted); }
+.login-qr-account strong { color: var(--text); }
 .login-main { padding: 24px clamp(24px,4vw,64px); display: grid; grid-template-columns: minmax(0,1fr); grid-template-rows: auto 1fr auto; }
 .login-brand { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; }
 .login-brand .icon-button { width: 44px; height: 44px; }

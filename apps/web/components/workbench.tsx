@@ -94,11 +94,11 @@ function Login({ settings, notice, onToggleTheme, onSuccess }: {
     }
     catch (error) { setError("root.server", { message: errorText(error) }); }
   });
-  return <main className={sso.passwordLoginEnabled ? "login" : "login login-scan-only"}>
+  return <main className="login">
     <div className="login-main">
       <header className="login-brand"><Brand settings={settings} /><ThemeToggle onToggle={onToggleTheme} /></header>
       <div className="login-form-wrap">
-        <h1>{!sso.passwordLoginEnabled ? "微信扫码登录" : sso.pendingScan ? "绑定微信并登录" : "登录工作台"}</h1>
+        <h1>{sso.pendingScan ? "绑定微信并登录" : "登录工作台"}</h1>
         {sso.passwordLoginEnabled && <p>{sso.pendingScan ? "微信验证已完成。请用已注册的工作台账号和密码完成绑定。" : "管理你的静态站点、版本和托管目标。"}</p>}
         <div className="stack">
           {notice && <div className="notice good" role="status">{notice}</div>}
@@ -117,7 +117,8 @@ function Login({ settings, notice, onToggleTheme, onSuccess }: {
           </form>}
           {!sso.passwordLoginEnabled && !sso.status.data?.enabled && <Problem message="微信扫码登录当前不可用，请联系平台管理员。" />}
           {sso.pendingScan && <Link className="button secondary" href="/">返回登录</Link>}
-          {sso.status.data?.enabled && !sso.passwordLoginEnabled && <InlineWechatLogin />}
+          {sso.status.data?.enabled && !sso.passwordLoginEnabled &&
+            <InlineWechatLogin onSuccess={onSuccess} onPolicyChange={sso.status.reload} />}
           {sso.status.data?.enabled && sso.passwordLoginEnabled && <Button variant="secondary"
             disabled={isSubmitting || sso.starting} onClick={() => void sso.start({ mode: "LOGIN" })}>
             <QrCode size={17} aria-hidden="true" />{sso.starting ? "正在跳转…" : "五六零微信扫码登录"}
@@ -126,7 +127,7 @@ function Login({ settings, notice, onToggleTheme, onSuccess }: {
       </div>
       <SiteCopyright className="login-footer" text={settings.copyrightText} />
     </div>
-    {sso.passwordLoginEnabled && <aside className="login-art" aria-label="发布流程">
+    <aside className="login-art" aria-label="发布流程">
       <div className="login-pipeline" data-enter>
         <h2>发布流程</h2>
         <ol>
@@ -135,7 +136,7 @@ function Login({ settings, notice, onToggleTheme, onSuccess }: {
           <li><span className="login-pipeline-mark"><Globe2 size={17} aria-hidden="true" /></span><span><strong>发布与验证</strong><small>选择托管平台，验证公网 HTTPS</small></span></li>
         </ol>
       </div>
-    </aside>}
+    </aside>
   </main>;
 }
 
@@ -194,6 +195,12 @@ export function Workbench({ initialSiteSettings, initialSession, initialWorkspac
       else setSessionError(errorText(error));
     }
   }, []);
+
+  const finishLogin = useCallback((result: Session) => {
+    setLoginNotice("");
+    setSession(result);
+    router.refresh();
+  }, [router]);
 
   useEffect(() => {
     const storedTheme = localStorage.getItem("560deploy-theme") as DisplayMode | null;
@@ -285,11 +292,7 @@ export function Workbench({ initialSiteSettings, initialSession, initialWorkspac
   if (session === undefined || (session && session.workspaces.length > 1 && workspaceId === undefined)) {
     return <>{documentMetadata}<main className="loading-screen">{sessionError ? <Problem message={sessionError} retry={() => void refreshSession()} /> : <Loading label="正在连接工作台" />}</main></>;
   }
-  if (session === null) return <>{documentMetadata}<Login settings={settings} notice={loginNotice} onToggleTheme={toggleTheme} onSuccess={result => {
-    setLoginNotice("");
-    setSession(result);
-    router.refresh();
-  }} /></>;
+  if (session === null) return <>{documentMetadata}<Login settings={settings} notice={loginNotice} onToggleTheme={toggleTheme} onSuccess={finishLogin} /></>;
   const siteSettingsPanel = session.user.globalAdmin && <SiteSettingsPanel settings={siteSettings.data} error={siteSettings.error} reload={siteSettings.reload}
     onSaved={applySiteSettings} />;
   const accountSettings = <>
