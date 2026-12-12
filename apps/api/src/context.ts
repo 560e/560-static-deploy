@@ -5,6 +5,7 @@ import { createStorage } from '@560/storage';
 import { redisConnection } from '@560/deployments';
 import { avatarPath } from '../../../packages/account-profile.ts';
 import { ApiError, email, loginInput, missing, parse, safePassword, uuid } from './common.ts';
+import { lockLoginPolicy, requirePasswordLogin } from './login-policy.ts';
 
 export const APP = Symbol('api context');
 const sessionCookie = 'deploy560_session';
@@ -14,7 +15,7 @@ const actorSelect = { id: true, email: true, name: true, globalAdmin: true, acti
 const tokenPattern = /^[A-Za-z0-9_-]{32,90}$/;
 
 export type Actor = { id: string; email: string; name: string; active: boolean; globalAdmin: boolean };
-type Session = { user: Actor; sessionId?: string; apiTokenId?: string; tokenWorkspace?: string; tokenScopes?: string[] };
+type Session = { user: Actor; sessionId?: string; ssoRevision?: string; apiTokenId?: string; tokenWorkspace?: string; tokenScopes?: string[] };
 type LoginCredential = { username: string | null; passwordHash: string };
 export type Identity = Session & { workspaceId: string; role: Role };
 type AuditDatabase = Pick<PrismaClient, 'auditLog'>;
@@ -66,12 +67,13 @@ export class ApiContext {
 
   async signIn(request: Request, response: Response, body: unknown) {
     const user = await this.verifyLogin(request, body);
-    await this.createSession(response, user.id, user);
+    await this.createSession(response, user.id, { password: user });
     return this.sessionPayload({ user });
   }
 
   async verifyLogin(request: Request, body: unknown) {
     this.csrf(request);
+    await requirePasswordLogin(this.db);
     const data = parse(loginInput, body);
     const identifier = 'email' in data ? data.email : data.username;
     await this.throttle('login:' + (request.ip ?? 'unknown'), 120, 900);
@@ -85,26 +87,29 @@ export class ApiContext {
     return user;
   }
 
-  async createSession(response: Response, userId: string, verified?: LoginCredential & {
+  async createSession(response: Response, userId: string, options: {
+    password?: LoginCredential;
+    ssoRevision?: string;
     beforeSession?: (tx: Prisma.TransactionClient) => Promise<void>;
   }) {
     const token = opaqueToken('ds_');
-    const data = { userId, digest: tokenHash(token), expiresAt: new Date(Date.now() + sessionAgeMs) };
-    if (verified) {
-      await this.db.$transaction(async tx => {
+    const data = { userId, digest: tokenHash(token), expiresAt: new Date(Date.now() + sessionAgeMs), ssoRevision: options.ssoRevision };
+    await this.db.$transaction(async tx => {
+      await lockLoginPolicy(tx);
+      if (options.password) {
+        await requirePasswordLogin(tx);
         // Serialize session creation with changes to the verified credentials.
+        const { passwordHash, username } = options.password;
         const matches = await tx.$queryRaw<{ id: string }[]>(Prisma.sql`
           SELECT id FROM users WHERE id = CAST(${userId} AS uuid) AND active
-            AND "passwordHash" = ${verified.passwordHash} AND username IS NOT DISTINCT FROM ${verified.username}
+            AND "passwordHash" = ${passwordHash} AND username IS NOT DISTINCT FROM ${username}
           FOR SHARE
         `);
         if (!matches.length) throw new ApiError(401, 'INVALID_LOGIN', '账号或密码错误');
-        await verified.beforeSession?.(tx);
-        await tx.userSession.create({ data });
-      });
-    } else {
-      await this.db.userSession.create({ data });
-    }
+      }
+      await options.beforeSession?.(tx);
+      await tx.userSession.create({ data });
+    });
     response.cookie(sessionCookie, token, { httpOnly: true, secure: this.publicOrigin.protocol === 'https:', sameSite: 'lax', path: '/', maxAge: sessionAgeMs });
   }
 
@@ -124,7 +129,7 @@ export class ApiContext {
         where: { digest: tokenHash(value), revokedAt: null, expiresAt: { gt: new Date() }, user: { active: true } },
         include: { user: { select: actorSelect } },
       }) : null;
-      if (session) return { user: session.user, sessionId: session.id };
+      if (session) return { user: session.user, sessionId: session.id, ssoRevision: session.ssoRevision ?? undefined };
     }
     throw new ApiError(401, 'AUTH_REQUIRED', '请登录或提供有效 API Token');
   }

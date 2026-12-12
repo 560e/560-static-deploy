@@ -403,6 +403,7 @@ select.select-control { width: auto; max-width: 100%; min-height: var(--field-he
 .live-indicator { display: flex; align-items: center; gap: 6px; color: var(--good); font-size: 12px; }
 
 .login { display: grid; min-height: 100svh; grid-template-columns: minmax(344px, 5fr) minmax(0, 6fr); padding: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left); background: var(--surface); }
+.login.login-scan-only { grid-template-columns: minmax(0,1fr); }
 .login-main { padding: 24px clamp(24px,4vw,64px); display: grid; grid-template-columns: minmax(0,1fr); grid-template-rows: auto 1fr auto; }
 .login-brand { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; }
 .login-brand .icon-button { width: 44px; height: 44px; }

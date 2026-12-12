@@ -3,14 +3,14 @@
 import { QrCode } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "next/navigation";
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { api, ApiError, errorText, useResource } from "../lib/api";
 import { Button } from "./button";
 import { Field, Loading, Problem, SectionHead } from "./ui";
 
 type SsoStart = { mode: "LOGIN" } | { mode: "LINK"; password: string; returnTo?: "/settings/wechat" };
 type SsoMode = SsoStart["mode"];
-type SsoStatus = { enabled: boolean; linked: boolean };
+type SsoStatus = { enabled: boolean; linked: boolean; passwordLoginEnabled: boolean };
 
 const ssoPath = "/auth/sso";
 const loopbackHosts = new Set(["localhost", "127.0.0.1", "[::1]"]);
@@ -25,22 +25,28 @@ function trustedAuthorizationUrl(value: string) {
   return url.href;
 }
 
-function callbackProblem(mode: SsoMode, result: string | null) {
-  if (mode === "LOGIN" && result === "unlinked") return "此五六零账号尚未绑定。请先用密码登录，再到系统设置扫码绑定。";
+function callbackProblem(mode: SsoMode, result: string | null, passwordLoginEnabled: boolean) {
+  if (mode === "LOGIN" && (result === "unlinked" || (result === "bind" && !passwordLoginEnabled))) {
+    return passwordLoginEnabled
+      ? "此五六零账号尚未绑定。请先用密码登录，再到系统设置扫码绑定。"
+      : "此微信尚未绑定工作台账号。请联系平台管理员。";
+  }
   if (mode === "LINK" && result === "conflict") return "绑定冲突。此工作台账号或五六零账号已有绑定。";
   if (result === "cancelled") return "已取消五六零授权，可以重新扫码。";
-  if (result === "failed") return mode === "LOGIN" ? "五六零扫码登录失败，请重试或使用密码登录。" : "五六零账号绑定失败，请重试。";
+  if (result === "failed") return mode === "LOGIN" ? "五六零扫码登录失败，请重新扫码。" : "五六零账号绑定失败，请重试。";
 }
 
 export function useSso(mode: SsoMode) {
   const params = useSearchParams();
   const result = params.get("sso");
   const scan = params.get("scan");
-  const pendingScan = mode === "LOGIN" && result === "bind" && scan && /^[A-Za-z0-9_-]{43}$/.test(scan) ? scan : null;
   const status = useResource<SsoStatus>(["sso", mode], signal => api(ssoPath, undefined, { signal }));
+  const passwordLoginEnabled = status.data?.passwordLoginEnabled !== false;
+  const pendingScan = passwordLoginEnabled && mode === "LOGIN" && result === "bind" && scan && /^[A-Za-z0-9_-]{43}$/.test(scan) ? scan : null;
   const [starting, setStarting] = useState(false);
   const [problem, setProblem] = useState<string>();
   const activeRequest = useRef<AbortController | null>(null);
+  const attemptedAutoStart = useRef(false);
 
   useEffect(() => {
     function onPageShow(event: PageTransitionEvent) {
@@ -58,7 +64,7 @@ export function useSso(mode: SsoMode) {
     };
   }, []);
 
-  async function start(body: SsoStart) {
+  const start = useCallback(async (body: SsoStart, replace = false) => {
     if (activeRequest.current) return;
     const request = new AbortController();
     activeRequest.current = request;
@@ -66,7 +72,11 @@ export function useSso(mode: SsoMode) {
     setProblem(undefined);
     try {
       const { authorizationUrl } = await api<{ authorizationUrl: string }>(ssoPath + "/start", undefined, { body, signal: request.signal });
-      if (!request.signal.aborted) window.location.assign(trustedAuthorizationUrl(authorizationUrl));
+      if (!request.signal.aborted) {
+        const destination = trustedAuthorizationUrl(authorizationUrl);
+        if (replace) window.location.replace(destination);
+        else window.location.assign(destination);
+      }
     } catch (error) {
       if (request.signal.aborted) return;
       activeRequest.current = null;
@@ -76,28 +86,37 @@ export function useSso(mode: SsoMode) {
       else if (body.mode === "LINK" && status === 401) setProblem("无法验证当前密码，请确认密码后重试。");
       else setProblem("无法发起五六零授权，请重试。");
     }
-  }
+  }, []);
 
-  return { status, starting, pendingScan, problem: problem ?? callbackProblem(mode, result), start };
+  const scanOnly = status.data?.enabled && !passwordLoginEnabled;
+  useEffect(() => {
+    if (mode !== "LOGIN" || !scanOnly || result || attemptedAutoStart.current) return;
+    attemptedAutoStart.current = true;
+    void start({ mode: "LOGIN" }, true);
+  }, [mode, result, scanOnly, start]);
+
+  return { status, starting, pendingScan, passwordLoginEnabled, problem: problem ?? callbackProblem(mode, result, passwordLoginEnabled), start };
 }
 
-type SsoSettings = { configured: boolean; enabled: boolean; issuer: string; clientId: string; provider: string; callback: string; secretConfigured: boolean };
+type SsoSettings = { configured: boolean; enabled: boolean; passwordLoginEnabled: boolean; canDisablePasswordLogin: boolean; issuer: string; clientId: string; provider: string; callback: string; secretConfigured: boolean };
 
 export function SsoSettingsPanel() {
   const client = useQueryClient();
   const path = ssoPath + "/settings";
   const { data, error, loading, reload } = useResource(["sso-settings"], signal => api<SsoSettings>(path, undefined, { signal }));
-  const [busy, setBusy] = useState<"configuration" | "toggle">();
+  const [busy, setBusy] = useState<"configuration" | "toggle" | "password">();
   const [problem, setProblem] = useState("");
   const [notice, setNotice] = useState("");
 
-  async function toggle(enabled: boolean) {
-    setProblem(""); setNotice(""); setBusy("toggle");
+  async function toggle(enabled: boolean, passwordLoginEnabled?: boolean) {
+    setProblem(""); setNotice(""); setBusy(passwordLoginEnabled === undefined ? "toggle" : "password");
     try {
-      const saved = await api<Pick<SsoSettings, "configured" | "enabled">>(path, undefined, { method: "PUT", body: { enabled } });
+      const saved = await api<SsoSettings>(path, undefined, { method: "PUT", body: { enabled, passwordLoginEnabled } });
       client.setQueryData<SsoSettings>(["sso-settings"], current => current && { ...current, ...saved });
       void client.invalidateQueries({ queryKey: ["sso"] });
-      setNotice(saved.enabled ? "微信扫码登录已开启。" : "微信扫码登录已关闭。");
+      setNotice(passwordLoginEnabled === undefined
+        ? (saved.enabled ? "微信扫码登录已开启。" : "微信扫码登录已关闭。")
+        : (passwordLoginEnabled ? "账号密码登录已开启。" : "已切换为仅允许微信扫码登录。"));
     } catch (failure) { setProblem(errorText(failure)); }
     finally { setBusy(undefined); }
   }
@@ -124,21 +143,31 @@ export function SsoSettingsPanel() {
     <SectionHead title="微信扫码登录" description="使用五六零账号中心的微信公众号。已注册用户绑定微信后，可扫码直接登录。" action={<QrCode size={20} aria-hidden="true" />} />
     <Problem message={error ?? problem} retry={error ? reload : undefined} />
     {data ? <div className="stack">
-      <p>{!data.configured ? "五六零 SSO 客户端尚未配置。" : data.enabled ? "当前已开启扫码登录和微信绑定。" : "当前使用工作台账号和密码登录。"}</p>
-      <div className="inline-actions"><Button type="button" disabled={!data.configured || Boolean(busy)} onClick={() => void toggle(!data.enabled)}>
-        {busy === "toggle" ? "正在保存…" : data.enabled ? "关闭扫码登录" : "开启扫码登录"}
-      </Button></div>
+      <p>{!data.configured ? "五六零 SSO 客户端尚未配置。" : data.passwordLoginEnabled === false
+        ? "当前仅允许微信扫码登录。" : data.enabled ? "当前可用微信扫码或账号密码登录。" : "当前使用工作台账号和密码登录。"}</p>
+      <div className="inline-actions">
+        <Button type="button" disabled={!data.configured || data.passwordLoginEnabled === false || Boolean(busy)} onClick={() => void toggle(!data.enabled)}>
+          {busy === "toggle" ? "正在保存…" : data.enabled ? "关闭扫码登录" : "开启扫码登录"}
+        </Button>
+        {data.enabled && <Button type="button" disabled={Boolean(busy) || (data.passwordLoginEnabled !== false && !data.canDisablePasswordLogin)}
+          onClick={() => void toggle(true, data.passwordLoginEnabled === false)}>
+          {busy === "password" ? "正在保存…" : data.passwordLoginEnabled === false ? "恢复密码登录" : "仅允许微信扫码登录"}
+        </Button>}
+      </div>
+      {data.enabled && data.passwordLoginEnabled !== false && !data.canDisablePasswordLogin &&
+        <p className="muted">绑定微信并用扫码重新登录后，即可关闭密码登录。</p>}
+      {data.passwordLoginEnabled === false && <p className="muted">修改 SSO 配置或关闭扫码登录前，请先恢复密码登录。</p>}
       <form className="stack sso-configuration" key={`${data.clientId}:${data.provider}:${data.secretConfigured}`} onSubmit={saveConfiguration}>
         <div className="page-columns equal-columns">
           <Field label="五六零 SSO 地址"><input value={data.issuer ?? ""} readOnly /></Field>
-          <Field label="微信提供方"><input name="provider" defaultValue={data.provider ?? ""} required maxLength={80} autoComplete="off" spellCheck={false} disabled={Boolean(busy)} /></Field>
-          <Field label="客户端 ID"><input name="clientId" defaultValue={data.clientId ?? ""} required maxLength={160} autoComplete="off" spellCheck={false} disabled={Boolean(busy)} /></Field>
+          <Field label="微信提供方"><input name="provider" defaultValue={data.provider ?? ""} required maxLength={80} autoComplete="off" spellCheck={false} disabled={Boolean(busy) || data.passwordLoginEnabled === false} /></Field>
+          <Field label="客户端 ID"><input name="clientId" defaultValue={data.clientId ?? ""} required maxLength={160} autoComplete="off" spellCheck={false} disabled={Boolean(busy) || data.passwordLoginEnabled === false} /></Field>
           <Field label="客户端密钥" help={data.secretConfigured ? "密钥已配置。留空沿用，更换客户端时请填写新密钥。" : "填写五六零 SSO 分配的客户端密钥。"}>
-            <input type="password" name="clientSecret" autoComplete="new-password" maxLength={512} required={!data.secretConfigured} disabled={Boolean(busy)} />
+            <input type="password" name="clientSecret" autoComplete="new-password" maxLength={512} required={!data.secretConfigured} disabled={Boolean(busy) || data.passwordLoginEnabled === false} />
           </Field>
         </div>
         <Field label="登录回调地址" help="在五六零账号中心的客户端中登记此地址。"><input value={data.callback ?? ""} readOnly /></Field>
-        <div className="form-actions"><Button type="submit" variant="primary" disabled={Boolean(busy)}>{busy === "configuration" ? "正在保存…" : "保存微信登录配置"}</Button></div>
+        <div className="form-actions"><Button type="submit" variant="primary" disabled={Boolean(busy) || data.passwordLoginEnabled === false}>{busy === "configuration" ? "正在保存…" : "保存微信登录配置"}</Button></div>
       </form>
       {notice && <div className="notice good" role="status">{notice}</div>}
     </div> : loading && <Loading />}

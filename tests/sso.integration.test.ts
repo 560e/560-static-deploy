@@ -186,7 +186,7 @@ afterAll(async () => {
 test.skipIf(!enabled)('public SSO status and same-origin flow initiation', async () => {
   const status = await request('/auth/sso');
   expect(status.status).toBe(200);
-  expect(await status.json()).toEqual({ enabled: true, linked: false });
+  expect(await status.json()).toEqual({ enabled: true, linked: false, passwordLoginEnabled: true });
   const body = { mode: 'LOGIN' };
   for (const requestOrigin of ['', 'https://other.example.test']) {
     expect((await request('/auth/sso/start', { body, requestOrigin })).status).toBe(403);
@@ -222,7 +222,7 @@ test.skipIf(!enabled)('only a verified identity linked by the current password a
     expect(local.workspaces).toEqual([expect.objectContaining({ role: 'VIEWER' })]);
     const cookie = browserCookie(passwordSession, sessionCookie);
     const assertLinkStatus = async (linked: boolean) =>
-      expect(await (await request('/auth/sso', { cookie })).json()).toEqual({ enabled: true, linked });
+      expect(await (await request('/auth/sso', { cookie })).json()).toEqual({ enabled: true, linked, passwordLoginEnabled: true });
     await assertLinkStatus(false);
     expect((await request('/auth/sso/start', { body: { mode: 'LINK', password } })).status).toBe(401);
     expect((await request('/auth/sso/start', { body: { mode: 'LINK', password: 'incorrect-fixture-password' }, cookie })).status).toBe(401);
@@ -330,12 +330,12 @@ test.skipIf(!enabled)('only a platform administrator can switch scan login off a
     const change = (enabled: boolean, cookie: string) => request(path, { method: 'PUT', body: { enabled }, cookie });
     const flow = await begin('LOGIN');
     expect((await change(false, member)).status).toBe(403);
-    expect(await (await change(false, admin)).json()).toEqual({ configured: true, enabled: false });
-    expect(await (await request('/auth/sso')).json()).toEqual({ enabled: false, linked: false });
+    expect(await (await change(false, admin)).json()).toMatchObject({ configured: true, enabled: false, passwordLoginEnabled: true });
+    expect(await (await request('/auth/sso')).json()).toEqual({ enabled: false, linked: false, passwordLoginEnabled: true });
     expect((await request('/auth/sso/start', { body: { mode: 'LOGIN' } })).status).toBe(503);
     expectRedirect(await request(flow.path, { cookie: flow.flowCookie }), '/?sso=failed');
     expect((await login(names[0])).status).toBe(201);
-    expect(await (await change(true, admin)).json()).toEqual({ configured: true, enabled: true });
+    expect(await (await change(true, admin)).json()).toMatchObject({ configured: true, enabled: true, passwordLoginEnabled: true });
   } finally {
     await db.systemSetting.deleteMany({ where: { key: 'auth.sso.enabled' } });
     const users = { username: { in: names } };
@@ -382,6 +382,60 @@ test.skipIf(!enabled)('platform administrators can save trusted SSO configuratio
     await db.auditLog.deleteMany({ where: { userId } });
     await db.userSession.deleteMany({ where: { userId } });
     await db.user.deleteMany({ where: { id: userId } });
+    await db.$disconnect();
+  }
+});
+
+test.skipIf(!enabled)('scan-only admits a linked SSO login and rejects both password session entry points', async () => {
+  const db = createDatabase(database);
+  const account = 'password-toggle-' + email;
+  const subject = 'password-toggle-' + fixtureName;
+  const user = await db.user.create({ data: {
+    email: account, name: 'Login policy administrator', passwordHash: await passwordHash(password), globalAdmin: true,
+  } });
+  const login = () => request('/auth/login', { body: { email: account, password } });
+  const settings = '/auth/sso/settings';
+  const update = (cookie: string, passwordLoginEnabled: boolean, enabled = true) =>
+    request(settings, { cookie, method: 'PUT', body: { enabled, passwordLoginEnabled } });
+  try {
+    const passwordCookie = browserCookie(await login(), sessionCookie);
+    expect((await update(passwordCookie, false)).status).toBe(409);
+    const link = await begin('LINK', passwordCookie, { claims: { sub: subject } }, '/settings/wechat');
+    expectRedirect(await request(link.path, { cookie: passwordCookie + '; ' + link.flowCookie }), '/settings/wechat?sso=linked');
+    expect((await update(passwordCookie, false)).status).toBe(409);
+
+    const unbound = await begin('LOGIN', undefined, { claims: { sub: 'unbound-' + fixtureName } });
+    const bindResponse = await request(unbound.path, { cookie: unbound.flowCookie });
+    const scan = new URL(bindResponse.headers.get('location')!, origin).searchParams.get('scan');
+    const scanCookie = browserCookie(bindResponse, 'deploy560_sso_bind_' + scan);
+    const fresh = await begin('LOGIN', undefined, { claims: { sub: subject } });
+    const ssoCookie = browserCookie(await request(fresh.path, { cookie: fresh.flowCookie }), sessionCookie);
+    expect(await (await request(settings, { cookie: ssoCookie })).json()).toMatchObject({ canDisablePasswordLogin: true });
+    expect(await (await update(ssoCookie, false)).json()).toMatchObject({ enabled: true, passwordLoginEnabled: false });
+    expect(await (await request('/auth/sso')).json()).toMatchObject({ enabled: true, passwordLoginEnabled: false });
+    const denied = await login();
+    expect(denied.status).toBe(403);
+    expect(await denied.json()).toMatchObject({ code: 'PASSWORD_LOGIN_DISABLED' });
+    expect(denied.headers.getSetCookie()).toEqual([]);
+    const stale = await request('/auth/sso/bind', { cookie: scanCookie, body: { scan, credentials: { email: account, password } } });
+    expect(stale.status).toBe(403);
+    expect(await stale.json()).toMatchObject({ code: 'PASSWORD_LOGIN_DISABLED' });
+    expect((await update(ssoCookie, false, false)).status).toBe(409);
+    expect((await request('/auth/sso/settings/config', { cookie: ssoCookie, method: 'PUT', body: {
+      issuer, clientId, provider: 'different-provider', clientSecret,
+    } })).status).toBe(409);
+
+    const unavailable = await begin('LOGIN', undefined, { claims: { sub: 'unbound-' + fixtureName } });
+    expectRedirect(await request(unavailable.path, { cookie: unavailable.flowCookie }), '/?sso=unlinked');
+    const allowed = await begin('LOGIN', undefined, { claims: { sub: subject } });
+    expectRedirect(await request(allowed.path, { cookie: allowed.flowCookie }), '/');
+    expect((await update(ssoCookie, true)).status).toBe(200);
+    expect((await login()).status).toBe(201);
+  } finally {
+    await db.systemSetting.deleteMany({ where: { key: { in: ['auth.password.enabled', 'auth.sso.enabled'] } } });
+    await db.auditLog.deleteMany({ where: { userId: user.id } });
+    await db.userSession.deleteMany({ where: { userId: user.id } });
+    await db.user.delete({ where: { id: user.id } });
     await db.$disconnect();
   }
 });

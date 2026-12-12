@@ -78,6 +78,7 @@ model UserSession {
   expiresAt DateTime  @db.Timestamptz
   revokedAt DateTime? @db.Timestamptz
   createdAt DateTime  @default(now()) @db.Timestamptz
+  ssoRevision String? @db.VarChar(64)
 
   @@index([userId, expiresAt])
   @@map("user_sessions")

@@ -7,14 +7,14 @@ const memberSession = {
 };
 const authorizationUrl = 'https://sso-provider.test/authorize?state=fixture';
 
-async function stubSso(page: Page, options: { session?: typeof memberSession; enabled?: boolean; linked?: boolean } = {}) {
+async function stubSso(page: Page, options: { session?: typeof memberSession; enabled?: boolean; linked?: boolean; passwordLoginEnabled?: boolean } = {}) {
   await page.route('**/api/v1/**', route => route.fulfill({ json: { items: [] } }));
   await page.route('**/api/v1/system/site-settings', route => route.fulfill({ json: defaultSiteSettings }));
   await page.route('**/api/v1/auth/session', route => options.session
     ? route.fulfill({ json: options.session })
     : route.fulfill({ status: 401 }));
   await page.route('**/api/v1/auth/sso', route => route.fulfill({ json: {
-    enabled: options.enabled ?? true, linked: options.linked ?? false,
+    enabled: options.enabled ?? true, linked: options.linked ?? false, passwordLoginEnabled: options.passwordLoginEnabled ?? true,
   } }));
 }
 
@@ -191,4 +191,24 @@ test('binding success is visible even without a workspace', async ({ page }) => 
   const panel = page.getByRole('region', { name: '五六零账号' });
   await expect(panel.getByRole('status')).toContainText('已绑定');
   await expect(panel.getByLabel('当前密码')).toBeHidden();
+});
+
+test('scan-only hides the password form even for a previous bind URL', async ({ page }) => {
+  await stubSso(page, { passwordLoginEnabled: false });
+  await stubAuthorization(page);
+  await page.goto('/?sso=bind&scan=' + 'a'.repeat(43));
+  await expect(page.getByRole('alert').filter({ hasText: '请联系平台管理员' })).toBeVisible();
+  await expect(page.getByLabel('邮箱或用户名')).toHaveCount(0);
+  await expect(page.getByLabel('密码')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '五六零微信扫码登录' })).toBeEnabled();
+});
+
+test('scan-only opens the SSO QR page automatically', async ({ page }) => {
+  await stubSso(page, { passwordLoginEnabled: false });
+  await stubAuthorization(page);
+  const start = page.waitForRequest('**/api/v1/auth/sso/start');
+  await page.goto('/');
+  expect((await start).postDataJSON()).toEqual({ mode: 'LOGIN' });
+  await expect(page).toHaveURL(authorizationUrl);
+  await expect(page.getByText('扫码授权测试页')).toBeVisible();
 });

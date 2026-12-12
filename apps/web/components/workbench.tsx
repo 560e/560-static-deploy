@@ -83,6 +83,7 @@ function Login({ settings, notice, onToggleTheme, onSuccess }: {
     defaultValues: { account: "", password: "" },
   });
   const submit = handleSubmit(async ({ account, password }) => {
+    if (!sso.passwordLoginEnabled) return;
     const body = account.includes("@") ? { email: account, password } : { username: account, password };
     try {
       if (sso.pendingScan) {
@@ -93,16 +94,18 @@ function Login({ settings, notice, onToggleTheme, onSuccess }: {
     }
     catch (error) { setError("root.server", { message: errorText(error) }); }
   });
-  return <main className="login">
+  return <main className={sso.passwordLoginEnabled ? "login" : "login login-scan-only"}>
     <div className="login-main">
       <header className="login-brand"><Brand settings={settings} /><ThemeToggle onToggle={onToggleTheme} /></header>
       <div className="login-form-wrap">
-        <h1>{sso.pendingScan ? "绑定微信并登录" : "登录工作台"}</h1>
-        <p>{sso.pendingScan ? "微信验证已完成。请用已注册的工作台账号和密码完成绑定。" : "管理你的静态站点、版本和托管目标。"}</p>
+        <h1>{!sso.passwordLoginEnabled ? "微信扫码登录" : sso.pendingScan ? "绑定微信并登录" : "登录工作台"}</h1>
+        <p>{!sso.passwordLoginEnabled ? "使用微信扫描五六零账号中心的二维码。" :
+          sso.pendingScan ? "微信验证已完成。请用已注册的工作台账号和密码完成绑定。" : "管理你的静态站点、版本和托管目标。"}</p>
         <div className="stack">
           {notice && <div className="notice good" role="status">{notice}</div>}
           <Problem message={sso.problem} />
-          <form className="stack" noValidate onSubmit={submit}>
+          {sso.status.loading && <Loading label="正在读取登录方式" />}
+          {!sso.status.loading && sso.passwordLoginEnabled && <form className="stack" noValidate onSubmit={submit}>
             <fieldset className="field-group">
               <legend className="sr-only">工作台账号</legend>
               <div className="field-group-body">
@@ -112,16 +115,18 @@ function Login({ settings, notice, onToggleTheme, onSuccess }: {
             </fieldset>
             <Problem message={errors.account?.message ?? errors.password?.message ?? errors.root?.server?.message} />
             <Button variant="primary" type="submit" className="login-submit" disabled={isSubmitting || sso.starting}>{isSubmitting ? "登录中…" : sso.pendingScan ? "绑定并登录" : "登录"}<ArrowRight size={17} /></Button>
-          </form>
+          </form>}
+          {!sso.passwordLoginEnabled && !sso.status.data?.enabled && <Problem message="微信扫码登录当前不可用，请联系平台管理员。" />}
           {sso.pendingScan && <Link className="button secondary" href="/">返回登录</Link>}
-          {sso.status.data?.enabled && <Button disabled={isSubmitting || sso.starting} onClick={() => void sso.start({ mode: "LOGIN" })}>
+          {sso.status.data?.enabled && <Button variant={sso.passwordLoginEnabled ? "secondary" : "primary"}
+            disabled={isSubmitting || sso.starting} onClick={() => void sso.start({ mode: "LOGIN" })}>
             <QrCode size={17} aria-hidden="true" />{sso.starting ? "正在跳转…" : "五六零微信扫码登录"}
           </Button>}
         </div>
       </div>
       <SiteCopyright className="login-footer" text={settings.copyrightText} />
     </div>
-    <aside className="login-art" aria-label="发布流程">
+    {sso.passwordLoginEnabled && <aside className="login-art" aria-label="发布流程">
       <div className="login-pipeline" data-enter>
         <h2>发布流程</h2>
         <ol>
@@ -130,7 +135,7 @@ function Login({ settings, notice, onToggleTheme, onSuccess }: {
           <li><span className="login-pipeline-mark"><Globe2 size={17} aria-hidden="true" /></span><span><strong>发布与验证</strong><small>选择托管平台，验证公网 HTTPS</small></span></li>
         </ol>
       </div>
-    </aside>
+    </aside>}
   </main>;
 }
 
