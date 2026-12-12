@@ -56,13 +56,12 @@
   display: grid;
   justify-items: start;
   align-content: start;
-  gap: 5px;
-  padding: 12px;
+  gap: 4px;
+  padding: 9px 10px;
 }
 
 .platform-counter dt { color: var(--muted); font-size: 13px; font-weight: 600; }
 .platform-counter dd { font-size: 24px; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1.16; }
-.platform-counter.total { background: var(--primary-tint); }
 .platform-counter.total :is(dt, dd) { color: var(--primary-text); }
 .platform-counter.total dt { min-height: 24px; display: flex; align-items: center; }
 .platform-task-filter, .platform-user-search { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
@@ -97,7 +96,6 @@
 @media (max-width: 620px) {
   .service-status-list { grid-template-columns: minmax(0, 1fr); }
   .platform-counter-grid { gap: 8px; }
-  .platform-counter { padding: 12px; }
   .platform-user-search .search { min-width: min(140px, 100%); }
   .field-group { padding: 8px 12px 12px; }
 }

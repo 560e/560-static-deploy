@@ -184,7 +184,7 @@ function MigrationRecord({ migration, targets, versions, workspace, path, writab
   const oldUrl = httpsUrl(migration.oldUrl);
   const newUrl = migration.verifiedAt ? httpsUrl(migration.url) : undefined;
   const verified = Boolean(migration.verifiedAt) && migration.status === "READY";
-  return <article className="project-migration-record" aria-label="跨平台迁移记录">
+  return <article className="compact-card project-migration-record" aria-label="跨平台迁移记录">
     <header className="project-migration-status">
       {migration.status === "COMPLETE" ? <strong role="status">迁移已确认</strong> : verified ? <strong role="status">新站 HTTPS 已验证</strong>
         : <Status value={migration.status === "SUCCESS" ? "UNVERIFIED" : migration.status} />}

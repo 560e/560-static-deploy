@@ -171,7 +171,7 @@ function SourceForm({ workspace, project, targets, source, busy, mutate }: {
       {catalog.data && <div className="check-list">{options.map(({ target, reason }) => {
         const checked = selected.includes(target.id);
         const name = targetName(target);
-        return <label className={"check-card" + (checked ? " checked" : "")} key={target.id}>
+        return <label className={"compact-card check-card" + (checked ? " checked" : "")} key={target.id}>
           <input aria-label={name} type="checkbox" checked={checked} disabled={frozen || (!checked && (Boolean(reason) || selected.length >= 20))} onChange={event => toggleTarget(target.id, event.target.checked)} />
           <ProviderMark provider={target.provider} /><span><strong>{name}</strong><small>{(target.provider && providerNames[target.provider]) || "托管目标"}</small>{reason && <small>{reason}</small>}</span>
         </label>;

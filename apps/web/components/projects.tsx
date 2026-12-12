@@ -48,7 +48,7 @@ export function Dashboard({ workspace }: { workspace: Workspace }) {
   return <div className="page-column project-dashboard">
     <Header title="工作台概览" description={workspace.name} actions={writable && <Go href="/deployments/new" kind="primary">开始发布<ArrowRight size={16} /></Go>} />
     <ul className="dashboard-summary" aria-label="工作空间统计" role="list">
-      {statCards.map(({ name, value, link, Icon }) => <li key={name}><Link href={link} className="panel dashboard-stat">
+      {statCards.map(({ name, value, link, Icon }) => <li key={name}><Link href={link} className="compact-card dashboard-stat">
         <span className="dashboard-stat-label"><Icon size={15} aria-hidden="true" /><span className="stat-name">{name}</span></span>
         <strong>{value?.toLocaleString("zh-CN") ?? "—"}</strong>
         <ChevronRight className="dashboard-stat-arrow" size={15} aria-hidden="true" />
@@ -177,10 +177,14 @@ export function Projects({ workspace }: { workspace: Workspace }) {
       </div>
     </div>
     <Problem message={error} retry={reload} />
-    {projects?.length ? <ul className={view === "cards" ? "project-grid" : "panel project-list"} aria-label={view === "cards" ? "项目卡片" : "项目列表"} role="list">{projects.map(project => <li key={project.id} className={view === "cards" ? "panel project-catalog-card" : undefined}>
+    {projects?.length ? <ul className={view === "cards" ? "project-grid" : "panel project-list"} aria-label={view === "cards" ? "项目卡片" : "项目列表"} role="list">{projects.map(project => <li key={project.id} className={view === "cards" ? "compact-card project-catalog-card" : undefined}>
       <Link className={view === "cards" ? "project-card-detail" : "project-catalog-row"} href={"/projects/" + project.id}>
         {view === "cards" ? <ProjectCardCover project={project} workspaceId={workspace.id} /> : <span className="item-icon"><Folder size={19} /></span>}
-        <div className="project-catalog-identity"><h2>{project.name}</h2><code>{project.slug}</code>{project.description && <p>{project.description}</p>}</div>
+        <div className="project-catalog-identity">
+          <h2 title={project.name}>{project.name}</h2>
+          <code title={project.slug}>{project.slug}</code>
+          {project.description && <p title={project.description}>{project.description}</p>}
+        </div>
         <div className="project-catalog-meta">
           <span>{project.projectType ?? defaultProjectType}<span aria-hidden="true"> · </span>{project.routing === "SPA" ? "SPA 路由" : "静态路由"}</span>
           {(project.updatedAt ?? project.createdAt) && <time dateTime={project.updatedAt ?? project.createdAt}>{formatDate(project.updatedAt ?? project.createdAt)}</time>}
@@ -457,7 +461,7 @@ export function ProjectDetail({ workspace, id }: { workspace: Workspace; id: str
     <div className="page-column" id={tabId + "-panel"} role="tabpanel" aria-labelledby={tabId + tab} tabIndex={0}>
     {tab === "overview" && <div className="page-columns">
       <div className="page-column">
-        <dl className="panel project-detail-summary">
+        <dl className="compact-card project-detail-summary">
           <div><dt>托管目标</dt><dd>{targets.length}</dd></div>
           <div><dt>已发布目标</dt><dd>{targets.filter(target => target.currentVersionId).length}</dd></div>
           <div><dt>已保存版本</dt><dd>{versions.length}</dd></div>

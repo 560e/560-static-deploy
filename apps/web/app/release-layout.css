@@ -5,8 +5,6 @@
   background: var(--surface);
 }
 
-.release-wizard .check-card { background: var(--surface); }
-.release-wizard .check-card.checked { background: var(--primary-tint); }
 .release-wizard-summary h2 { font-size: 16px; line-height: 1.4; }
 .release-wizard-summary .wizard-foot { align-items: flex-start; }
 .release-wizard-summary .wizard-foot svg { margin-top: 2px; }

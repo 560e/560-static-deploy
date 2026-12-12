@@ -74,10 +74,10 @@ export function PlatformOperations(workspaceManagement: WorkspaceManagementProps
     {tasks.data && <section className="stack" aria-label="全部任务统计">
       <SectionHead title="全部任务统计" />
       <dl className="platform-counter-grid">
-        <div className="panel platform-counter total">
+        <div className="compact-card platform-counter total">
           <dt>累计发布任务</dt><dd>{tasks.data.counts.reduce((total, item) => total + item.count, 0).toLocaleString("zh-CN")}</dd>
         </div>
-        {tasks.data.counts.map(({ status, count }) => <div className="panel platform-counter" key={status}>
+        {tasks.data.counts.map(({ status, count }) => <div className="compact-card platform-counter" key={status}>
           <dt><Status value={status} /></dt><dd>{count.toLocaleString("zh-CN")}</dd>
         </div>)}
       </dl>

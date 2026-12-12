@@ -20,11 +20,9 @@
   gap: 5px 10px;
   align-content: center;
   height: 100%;
-  min-height: 76px;
-  padding: 8px 12px;
-  transition: background .16s var(--ease-ui), border-color .16s var(--ease-ui);
+  min-height: 66px;
+  padding: 7px 10px;
 }
-.dashboard-stat:hover { background: var(--raised); border-color: var(--line-strong); }
 .dashboard-stat:focus-visible { outline-offset: -4px; }
 .dashboard-stat-label { grid-column: 1; display: flex; align-items: center; gap: 7px; }
 .dashboard-stat-label svg { color: var(--primary-text); stroke-width: 1.6; }
@@ -74,8 +72,8 @@
 .provider-usage-summary > :not(.section-head) { margin-inline: 12px; }
 .provider-usage-summary .provider-usage-grid {
   grid-template-columns: minmax(0, 1fr);
-  gap: 0;
-  padding-block: 3px;
+  gap: 4px;
+  padding-block: 5px;
 }
 .provider-usage-summary .provider-usage-card {
   display: grid;
@@ -83,13 +81,9 @@
   grid-template-areas: "identity metrics" "footer metrics";
   gap: 3px 10px;
   align-items: center;
-  min-height: 52px;
-  padding: 4px 0;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
+  min-height: 48px;
+  padding: 3px 5px;
 }
-.provider-usage-summary .provider-usage-card + .provider-usage-card { border-top: 1px solid var(--line); }
 .provider-usage-summary .provider-usage-card-head { display: block; grid-area: identity; align-self: end; }
 .provider-usage-summary .provider-usage-card-head h3 { margin: 0; font-size: 13px; line-height: 1.35; }
 .provider-usage-caption { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 6px; }
@@ -147,18 +141,17 @@
   display: flex;
   flex-direction: column;
   height: 100%;
-  padding: 12px;
+  padding: 10px;
 }
 .project-card-detail {
   display: grid;
   align-items: start;
   min-width: 0;
-  grid-template-areas: "cover cover" "identity identity" "meta state";
-  grid-template-columns: minmax(0, 1fr) auto;
-  grid-template-rows: auto 1fr auto;
-  gap: 8px;
+  grid-template-areas: "cover identity identity" "meta meta state";
+  grid-template-columns: 44px minmax(0, 1fr) auto;
+  gap: 6px 8px;
+  border-radius: 6px;
 }
-.project-catalog-card:hover { background: var(--raised); border-color: var(--line-strong); }
 .project-platforms {
   display: flex;
   flex-wrap: wrap;
@@ -183,16 +176,15 @@
 .project-platforms .provider-mark svg { width: 13px; height: 13px; }
 .project-platforms .status { min-height: 20px; padding-inline: 0; font-size: 11px; }
 .project-platforms .status svg { width: 12px; height: 12px; }
-.project-catalog-card > .project-platforms { margin-top: 7px; padding: 0; }
+.project-catalog-card > .project-platforms { margin-top: 6px; padding: 0; }
 .project-list > li > .project-platforms { padding: 0 12px 9px 55px; }
 .project-published-links {
   display: grid;
   gap: 2px;
   min-width: 0;
-  margin: 8px 0 0;
-  padding: 5px 0 0;
+  margin: auto 0 0;
+  padding: 6px 0 0;
   list-style: none;
-  border-top: 1px solid var(--line);
 }
 .project-published-links > li { min-width: 0; }
 .project-published-links a {
@@ -200,33 +192,52 @@
   grid-template-columns: 14px minmax(0, 1fr) 14px;
   align-items: center;
   gap: 6px;
-  min-height: 32px;
-  padding: 3px 5px;
-  border-radius: var(--control-radius);
+  min-height: 28px;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--raised) 82%, transparent);
   font-size: 12px;
 }
 .project-published-links a span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .project-published-links a:hover { background: var(--primary-tint); }
 .project-card-cover {
   grid-area: cover;
-  aspect-ratio: 16 / 8;
+  width: 44px;
+  height: 44px;
+  align-self: start;
   display: grid;
   place-items: center;
-  border-radius: var(--control-radius);
+  border: 1px solid var(--line);
+  border-radius: 7px;
   background: var(--subtle);
   color: var(--muted);
   overflow: hidden;
   min-width: 0;
 }
 .project-card-cover .project-cover { width: 100%; height: 100%; aspect-ratio: auto; border-radius: 0; object-position: center; }
-.project-catalog-card .project-catalog-identity { padding-inline: 5px; }
-.project-catalog-card .project-catalog-meta { padding-inline: 5px; }
+.project-catalog-card .project-catalog-identity { align-self: center; }
+.project-catalog-card h2 {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  font-size: 15px;
+}
+.project-catalog-card .project-catalog-identity :is(code, p) {
+  display: block;
+  overflow: hidden;
+  margin: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .project-catalog-card .project-catalog-meta, .project-catalog-card .project-catalog-state {
   align-self: stretch;
-  padding-block: 7px 2px;
+  padding-block: 5px 0;
   border-top: 1px solid var(--line);
 }
 .project-catalog-card .project-catalog-state { justify-content: flex-end; }
+.project-catalog-card .project-catalog-meta { gap: 0; }
+.project-catalog-card .project-catalog-state .status { padding-inline: 0; }
 .project-catalog-row {
   display: grid;
   grid-template-areas: "icon identity meta state";
@@ -265,7 +276,7 @@
 }
 .project-tabs > button { min-height: var(--button-height, 40px); }
 .project-detail-summary { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.project-detail-summary > div { padding: 10px 12px; }
+.project-detail-summary > div { min-width: 0; padding: 8px 10px; }
 .project-detail-summary > div + div { border-inline-start: 1px solid var(--line); }
 .project-detail-summary dt, .project-properties dt, .project-versions time { color: var(--muted); font-size: 12px; }
 .project-detail-summary dd { font-size: 21px; line-height: 1.25; font-weight: 600; font-variant-numeric: tabular-nums; }
@@ -295,12 +306,9 @@
 .project-domain-target .domain-row > .inline-actions { grid-column: 2 / -1; justify-self: start; }
 .project-migration-record {
   display: grid;
-  gap: 12px;
+  gap: 8px;
   min-width: 0;
-  padding: 14px;
-  border: 1px solid var(--line);
-  border-radius: var(--control-radius);
-  background: var(--raised);
+  padding: 10px;
 }
 .project-migration-status { display: grid; align-items: start; justify-items: start; gap: 8px; }
 .project-migration-status > strong { color: var(--good); }

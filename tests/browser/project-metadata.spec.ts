@@ -157,6 +157,37 @@ test('the project list shows a live site alongside individual hosting results', 
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });
 
+test('the project grid fits four compact previews per desktop row and stacks on mobile', async ({ page }) => {
+  await login(page);
+  await page.route('**/api/v1/projects/*/home-image', route => route.fulfill({ status: 204 }));
+  const projects = Array.from({ length: 8 }, (_, index) => ({
+    id: String(index), name: `发布项目 ${index + 1}`, slug: `project-${index + 1}`, routing: 'STATIC',
+    description: '项目说明，用来验证标题和链接在紧凑卡片里仍然能查看。',
+    unifiedPublicUrl: `https://demo.example.test/project-${index + 1}/`,
+    updatedAt: '2026-12-12T04:00:00Z',
+    targets: [{ provider: 'cloudflare-pages', currentVersionId: 'live', remoteState: 'ACTIVE',
+      url: `https://project-${index + 1}.pages.dev/`, deployments: [{ status: 'SUCCESS' }] }],
+  }));
+  await page.route('**/api/v1/projects', route => route.fulfill({ json: { items: projects } }));
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/projects');
+  const grid = page.getByRole('list', { name: '项目卡片' });
+  await expect(grid.getByRole('heading', { name: '发布项目 8' })).toBeVisible();
+  const cards = grid.locator(':scope > li');
+  const preview = cards.first().getByRole('img', { name: '默认项目封面' });
+  expect((await preview.boundingBox())!.height).toBeLessThanOrEqual(52);
+  const box = async (index: number) => (await cards.nth(index).boundingBox())!;
+  expect((await box(3)).y).toBe((await box(0)).y);
+  expect((await box(4)).y).toBeGreaterThan((await box(0)).y);
+  expect((await box(7)).y + (await box(7)).height).toBeLessThan(900);
+  await expect(cards.first().getByRole('list', { name: '发布地址' }).getByRole('link')).toHaveCount(2);
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect((await box(1)).x).toBe((await box(0)).x);
+  expect((await box(1)).y).toBeGreaterThan((await box(0)).y);
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+});
+
 test('project overview compares active target versions with the latest saved artifact', async ({ page }) => {
   await login(page);
   await page.route(projectPath, route => route.fulfill({ json: { id: projectId, name: '版本比较', slug: 'version-compare', routing: 'STATIC' } }));

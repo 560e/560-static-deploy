@@ -1,0 +1,43 @@
+:root {
+  --card-teal: #087d7b;
+  --card-violet: #77528c;
+  --card-sheen: 6%;
+  --card-stripe: 4%;
+  --card-edge: 24%;
+}
+
+:root[data-theme="dark"] {
+  --card-teal: #60cbb9;
+  --card-violet: #ba92c3;
+  --card-sheen: 13%;
+  --card-stripe: 6%;
+  --card-edge: 37%;
+}
+
+.compact-card {
+  --card-surface: var(--surface);
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background:
+    linear-gradient(125deg, color-mix(in srgb, var(--card-teal) var(--card-sheen), transparent), transparent 58%) padding-box,
+    repeating-linear-gradient(125deg, color-mix(in srgb, var(--card-teal) var(--card-stripe), transparent) 0 1px, transparent 1px 11px) padding-box,
+    linear-gradient(var(--card-surface), var(--card-surface)) padding-box,
+    linear-gradient(115deg, color-mix(in srgb, var(--card-teal) var(--card-edge), var(--line)),
+      color-mix(in srgb, var(--card-violet) var(--card-edge), var(--line))) border-box;
+}
+
+.compact-card:is(a, label, .project-catalog-card):is(:hover, :focus-within) {
+  --card-edge: 55%;
+}
+
+.compact-card:is(.checked, .platform-counter.total) {
+  --card-surface: var(--primary-tint);
+}
+
+.compact-card.checked { border-color: var(--primary); }
+
+a.compact-card { outline-offset: 2px; }
+
+@media (forced-colors: active) {
+  .compact-card { border-color: ButtonBorder; }
+}

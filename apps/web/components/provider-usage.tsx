@@ -48,7 +48,7 @@ function AccountUsageCard({ account, refresh, status, summary }: {
   const nameId = useId();
   const shared = account.scope === "WORKSPACE";
   const connection = <Status value={account.enabled ? account.connection : "DISABLED"} />;
-  return <article className="provider-usage-card" aria-labelledby={nameId} data-shared={shared}>
+  return <article className="compact-card provider-usage-card" aria-labelledby={nameId} data-shared={shared}>
     <header className="provider-usage-card-head">
       <div className="provider-usage-identity">
         <ProviderMark provider={account.provider} />

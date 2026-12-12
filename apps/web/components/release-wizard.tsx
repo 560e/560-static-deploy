@@ -200,7 +200,7 @@ export function ReleaseWizard({ workspace, projectId, versionId }: { workspace: 
               <fieldset className="field-group" disabled={Boolean(busy) || frozen}>
                 <legend>选择托管账户</legend>
                 <div className="field-group-body">
-                  {modeAccounts.length ? <div className="check-list">{modeAccounts.map(account => <label className={"check-card" + (selected.includes(account.id) ? " checked" : "")} key={account.id}>
+                  {modeAccounts.length ? <div className="check-list">{modeAccounts.map(account => <label className={"compact-card check-card" + (selected.includes(account.id) ? " checked" : "")} key={account.id}>
                     <input aria-label={account.name} type="checkbox" checked={selected.includes(account.id)} onChange={event => setSelected(previous => event.target.checked ? [...previous, account.id] : previous.filter(value => value !== account.id))} />
                     <ProviderMark provider={account.provider} /><span><strong>{account.name}</strong><small>{providerNames[account.provider] ?? account.provider}</small></span><Status value={account.connection ?? account.status} />
                   </label>)}</div> : mode === "PREVIEW" && knownTargets.loading ? <Loading label="正在加载可用预览目标" /> :

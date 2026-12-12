@@ -136,10 +136,10 @@ export function Accounts({ workspace }: { workspace: Workspace }) {
         <div className="inline-actions"><button className="button primary" disabled={Boolean(busy) || !available.length}>保存账户</button><button className="button ghost" type="button" disabled={Boolean(busy)} onClick={() => { setShow(false); setFailure(""); }}>取消</button></div>
       </form>
     </section>}
-    {result.loading && !accounts ? <Loading /> : accounts && <div className={providers.length ? "page-columns" : "page-column"}>
+    {result.loading && !accounts ? <Loading /> : accounts && <div className="page-column">
       <section className="panel form-panel account-list" aria-label="已连接的账户">
         <SectionHead title="已连接的账户" action={<span className="tag">{accounts.length} 个账户</span>} />
-      {accounts.length ? <div className="detail-list">{accounts.map(account => {
+      {accounts.length ? <div className="account-grid">{accounts.map(account => {
         const mode = active?.id === account.id ? active.mode : undefined;
         const status = account.enabled === false ? "DISABLED" : account.connection ?? account.status;
         const checked = account.checkedAt ?? account.lastCheckedAt;
@@ -147,7 +147,7 @@ export function Accounts({ workspace }: { workspace: Workspace }) {
         const isEdgeOne = account.provider === "tencent-edgeone";
         const editableId = account.accountIdEditable ?? (!account.sourceAccountId && account._count?.targets === 0);
         const idField = accountIdField(account.provider);
-        return <div key={account.id}>
+        return <div className="compact-card account-entry" data-expanded={Boolean(mode)} key={account.id}>
           <div className="account-row">
             <div className="account-row-identity">
               <ProviderMark provider={account.provider} />
@@ -220,8 +220,8 @@ export function Accounts({ workspace }: { workspace: Workspace }) {
       </section>
       {providers.length > 0 && <section className="panel form-panel" aria-label="发布平台">
         <SectionHead title="发布平台" />
-        <ul className="admin-list">{providers.map(item => (
-          <li className="admin-icon-row" key={item.id}>
+        <ul className="account-grid account-platforms">{providers.map(item => (
+          <li className="compact-card admin-icon-row" key={item.id}>
             <ProviderMark provider={item.id} />
             <div>
               <strong>{item.name ?? providerNames[item.id]}</strong>

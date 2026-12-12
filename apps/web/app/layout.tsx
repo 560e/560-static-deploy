@@ -9,6 +9,7 @@ import "./section-layout.css";
 import "./project-layout.css";
 import "./release-layout.css";
 import "./admin-layout.css";
+import "./compact-cards.css";
 
 export const metadata: Metadata = {
   description: "管理静态站点、产物版本和托管目标。",
