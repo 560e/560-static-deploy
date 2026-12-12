@@ -3,7 +3,7 @@ import type { HostingProvider } from '../packages/provider-sdk/src/index.ts';
 import { createDatabase } from '../packages/database/src/index.ts';
 import { passwordHash } from '../packages/security/src/index.ts';
 import { spawn, type ChildProcess } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { generateKeyPairSync, randomUUID } from 'node:crypto';
 import { get as httpGet } from 'node:http';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -218,6 +218,51 @@ test.skipIf(!enabled)('PUT rotates the hosting token and preserves PATCH compati
   const legacySave = await call(path, { ...options, method: 'PATCH', body: { name: account.name + ' updated' } });
   expect(legacySave.response.status).toBe(200);
   expect(legacySave.data).toMatchObject({ name: account.name + ' updated', credential: saved.data.credential });
+});
+
+test.skipIf(!enabled)('all listed platforms can save and rotate account credentials without exposing them', async () => {
+  const login = await call('/auth/login', { method: 'POST', body: {
+    email: 'integration-admin@deploy.test', password: 'integration-only-strong-password',
+  } });
+  expect(login.response.status).toBe(201);
+  const auth = login.response.headers.get('set-cookie')!.split(';')[0];
+  const request = (path: string, options: Parameters<typeof call>[1] = {}) =>
+    call(path, { auth, workspace: login.data.workspaces[0].id, ...options });
+  const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const firebaseKey = privateKey.export({ type: 'pkcs8', format: 'pem' });
+  const sshKey = privateKey.export({ type: 'pkcs1', format: 'pem' });
+  const cases = [
+    ['netlify', randomUUID(), 'netlify-fixture-token'],
+    ['github-pages', 'Fixture-Org/StaticSite', 'github-fixture-token'],
+    ['render', 'srv-fixture123456', 'render-fixture-token'],
+    ['firebase-hosting', 'fixture-hosting', JSON.stringify({ type: 'service_account', client_email: 'fixture@example.test', private_key: firebaseKey })],
+    ['sftp-hosting', 'sftp://deploy@files.example.test:2222/Sites/Static', JSON.stringify({ privateKey: sshKey, fingerprint: 'SHA256:' + 'A'.repeat(43) })],
+    ['custom-provider', 'https://publisher.example.test/Check', 'custom-fixture-token'],
+  ];
+  const providers = await request('/providers');
+  const project = await request('/projects', { method: 'POST', body: { name: 'Account configuration scope', slug: 'account-scope-' + unique() } });
+  expect(project.response.status).toBe(201);
+  try {
+    for (const [provider, accountId, token] of cases) {
+      expect(providers.data.items).toContainEqual(expect.objectContaining({ id: provider, configurable: true, available: false }));
+      const account = await request('/provider-accounts', { method: 'POST', body: { provider, name: 'Account fixture ' + provider, accountId, token } });
+      expect(account.response.status, provider).toBe(201);
+      expect(account.data).toMatchObject({ provider, accountId, connection: 'UNTESTED' });
+      expect(JSON.stringify(account.data)).not.toContain(token);
+      const path = '/provider-accounts/' + account.data.id;
+      const replacement = token.startsWith('{') ? token : token + '-new';
+      const saved = await request(path, { method: 'PUT', body: { token: replacement, name: 'Updated fixture' } });
+      expect(saved.response.status, provider).toBe(200);
+      expect(saved.data).toMatchObject({ name: 'Updated fixture', accountId, connection: 'UNTESTED' });
+      expect(saved.data.credential.masked).toBe(replacement.startsWith('{') ? '••••' : '••••-new');
+      expect((await request('/projects/' + project.data.id + '/targets', {
+        method: 'POST', body: { accountId: account.data.id },
+      })).data.code).toBe('DEPLOYMENT_UNAVAILABLE');
+      expect((await request(path, { method: 'DELETE' })).response.ok).toBe(true);
+    }
+  } finally {
+    await request('/projects/' + project.data.id, { method: 'DELETE' });
+  }
 });
 
 test.skipIf(!enabled)('Vercel Team IDs preserve case and become fixed when shared or bound', async () => {

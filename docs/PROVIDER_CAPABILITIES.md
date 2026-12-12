@@ -50,4 +50,6 @@
 - 概览按账户显示本工作空间已发布的不同项目数，以及托管 API 在当前凭证下可见的不同远程项目数。共享账户只显示本工作空间的发布数。管理员打开概览时刷新缺失或超过 15 分钟的数据，也可单独刷新账户。
 - 当前支持 Cloudflare Pages 公布的 100 个项目默认上限，以及按 Vercel 团队套餐读取结果匹配官方参考上限。账户实际配额和管理员配置均可覆盖套餐参考。有配额来源和托管方可见项目数时，剩余名额按同口径计算。 [Vercel 团队 API](https://vercel.com/docs/rest-api/teams/get-a-team) · [Vercel 套餐限制](https://vercel.com/docs/limits)
 - 管理员可登记月流量、构建次数、日请求数、存储和 API 调用量，记录实际观测时间，并配置商用许可及月费用估计。登记数据标为管理员来源。发布向导可按已保存版本的解包体积、文件数、历史成功率、账户余额、地域偏好和预算推荐账户。
-- `netlify`、`github-pages`、`render`、`firebase-hosting`、`sftp-hosting`、`custom-provider` 为保留 ID，显示「暂未开放」。Mock Provider 仅在开发与测试配置启用，标识为模拟，发布结果与正式环境隔离。
+- Netlify、GitHub Pages、Render、Firebase Hosting、SFTP 和自定义服务商支持托管账户的配置、凭证轮换和连接验证。发布目标、远程项目导入与远程用量仍以运行时能力矩阵为准。
+- Firebase Hosting 使用服务账号 JSON 申请只读访问令牌。SFTP 使用公网地址、部署私钥和 SHA256 主机指纹验证远程目录。自定义服务商使用带 Bearer Token 的公网 HTTPS GET 验证接口。
+- Mock Provider 仅在开发与测试配置启用，标识为模拟，发布结果与正式环境隔离。

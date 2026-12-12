@@ -3,6 +3,7 @@ import { workers } from '@560/cloudflare-workers';
 import { pages } from '@560/cloudflare-pages';
 import { edgeone } from '@560/tencent-edgeone';
 import { vercel } from '@560/vercel';
+import { isConnectionOnlyProvider } from '../../provider-account-settings.ts';
 
 export { ProviderError } from '@560/provider-sdk';
 export type { HostingProvider, Credentials, DeployInput, RollbackInput, RemoteRelease, RemoteDomain } from '@560/provider-sdk';
@@ -24,7 +25,8 @@ export function getProvider(id: string) {
 export function providerCatalog() {
   return Object.entries(labels).map(([id, name]) => {
     const provider = active.find(candidate => candidate.id === id);
-    return { id, name, available: Boolean(provider), capabilities: provider?.capabilities ?? {} };
+    return { id, name, available: Boolean(provider), configurable: Boolean(provider) || isConnectionOnlyProvider(id),
+      capabilities: provider?.capabilities ?? {} };
   });
 }
 

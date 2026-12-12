@@ -9,6 +9,8 @@
 .account-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 215px), 1fr)); gap: 8px; }
 .account-platforms { margin: 0; padding: 0; list-style: none; }
 .account-platforms .admin-icon-row { min-width: 0; padding: 8px 10px; }
+.account-platforms .platform-configure { width: 100%; height: 100%; text-align: left; font: inherit; color: inherit; cursor: pointer; }
+.account-platforms .platform-configure:hover { border-color: var(--primary); }
 .account-platforms :is(strong, small) { display: block; overflow-wrap: anywhere; }
 .account-platforms small { color: var(--muted); font-size: 12px; }
 .account-entry { min-width: 0; padding: 9px 10px; }

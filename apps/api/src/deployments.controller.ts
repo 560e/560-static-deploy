@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { Prisma, type Deployment } from '@560/database';
 import { batchStatus, getProvider, providerCredentials, publicationFingerprint } from '@560/deployments';
 import { credentialContext } from '@560/security';
+import { isConnectionOnlyProvider } from '../../../packages/provider-account-settings.ts';
 import { APP, ApiContext, type Identity } from './context.ts';
 import { ApiError, missing, page, pageQuery, paginated, parse, slug, uuid } from './common.ts';
 import { accountIn, projectIn } from './project-accounts.controller.ts';
@@ -141,6 +142,7 @@ export class DeploymentsController {
     const input = parse(z.object({ accountId: uuid, name: slug.optional(), remoteProjectId: z.string().min(1).max(160).optional() }), body);
     const account = await accountIn(this.ctx, actor, input.accountId);
     if (!account.enabled || !account.credential) throw new ApiError(409, 'ACCOUNT_DISABLED', '托管账户未启用');
+    if (isConnectionOnlyProvider(account.provider)) throw new ApiError(409, 'DEPLOYMENT_UNAVAILABLE', '此平台支持账户配置和连接验证，发布尚未接入');
     let remoteProjectId: string | undefined;
     let remoteName = input.name || project.slug.slice(0, 35) + '-' + project.id.replaceAll('-', '').slice(0, 10);
     const scope = account.accountId ?? account.region ?? 'global';

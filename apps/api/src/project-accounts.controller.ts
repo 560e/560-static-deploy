@@ -4,11 +4,13 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { getProvider, providerCatalog, providerCredentials, ProviderError } from '@560/deployments';
 import { Prisma } from '@560/database';
-import { credentialContext, maskedToken, publicUrl } from '@560/security';
+import { credentialContext, publicUrl } from '@560/security';
+import { connectionOnlyProviders, isConnectionOnlyProvider } from '../../../packages/provider-account-settings.ts';
 import { ApiContext, APP, type Identity } from './context.ts';
 import { ApiError, missing, name, page, pageQuery, paginated, parse, routing, slug, uuid } from './common.ts';
 import { accountsUsage, latestQuotaSnapshots, usageAccountSelect, usageMaxAgeMs } from './provider-usage.ts';
 import { adminUsageMetric, providerRecommendationInput, quotaReadings, quotaRequest, recommendAccounts } from './provider-quota.ts';
+import { accountCredentialMask, additionalAccountIds, additionalAccountLabel, additionalAccountTokens, apiToken, verifyAdditionalAccount } from './provider-account-config.ts';
 import { projectHomeImage } from './project-home-image.ts';
 import { latestPublicRelease, publicAddressBase, publishedPathState, publishingDomain, verifiedPublicBatch } from './public-sites.ts';
 
@@ -30,7 +32,7 @@ const projectInput = z.object({
   tags: z.array(z.string().trim().min(1).max(40)).max(20).default([]), categoryId: uuid.nullable().optional(),
   projectType: projectType.default('静态站点'), coverUrl: projectCover,
 });
-const token = z.string().trim().min(8).max(4096).regex(/^[\u0021-\u007e]+$/);
+const token = apiToken;
 const cloudflareAccountId = z.string().regex(/^[a-fA-F0-9]{32}$/).toLowerCase().describe('Cloudflare Account ID');
 const vercelTeamId = z.string().regex(/^team_[A-Za-z0-9]{6,64}$/).describe('Vercel Team ID，保留大小写');
 const legacyAccountInput = z.object({
@@ -41,16 +43,21 @@ const legacyAccountInput = z.object({
 const cloudflareAccountInput = legacyAccountInput.extend({ provider: z.enum(['cloudflare-workers', 'cloudflare-pages']) });
 const edgeOneAccountInput = legacyAccountInput.extend({ provider: z.literal('tencent-edgeone') });
 const vercelAccountInput = z.object({ name, token, provider: z.literal('vercel'), accountId: vercelTeamId.optional() });
-const accountInput = z.discriminatedUnion('provider', [cloudflareAccountInput, edgeOneAccountInput, vercelAccountInput]);
-const accountUpdate = z.object({ name: name.optional(), token: token.optional(), enabled: z.boolean().optional() });
+const additionalAccounts = connectionOnlyProviders.map(provider => z.object({
+  provider: z.literal(provider), name, accountId: additionalAccountIds[provider], token: additionalAccountTokens[provider],
+}));
+const accountInput = z.discriminatedUnion('provider', [cloudflareAccountInput, edgeOneAccountInput, vercelAccountInput, ...additionalAccounts]);
+const accountUpdate = z.object({ name: name.optional(), enabled: z.boolean().optional() });
 
 export const providerAccountCreateRequest = z.discriminatedUnion('provider', [
   cloudflareAccountInput.required({ accountId: true }),
   edgeOneAccountInput.required({ region: true }),
   vercelAccountInput.required({ accountId: true }),
+  ...additionalAccounts,
 ]);
 export const providerAccountUpdateRequest = accountUpdate.extend({
-  accountId: z.union([cloudflareAccountId, vercelTeamId]).optional()
+  token: z.string().min(8).max(24_000).optional(),
+  accountId: z.union([cloudflareAccountId, vercelTeamId, ...Object.values(additionalAccountIds)]).optional()
     .describe('按现有托管平台验证标识。已关联发布目标或共享的账户不能更改标识。'),
 });
 
@@ -59,6 +66,13 @@ const accountPublic = {
   createdAt: true, lastCheckedAt: true, accountId: true, region: true, area: true,
   credential: { select: { masked: true, keyVersion: true } },
 } as const;
+
+const connectionMessages: Record<string, string> = {
+  AUTHORIZATION: '凭证无效或权限不足，请检查账户和资源授权。',
+  NOT_FOUND: '未找到目标资源，请核对配置并确认账户有权访问。',
+  INPUT_REJECTED: '目标资源的类型与所选平台不匹配。',
+  RATE_LIMITED: '服务商限制了请求频率，请稍后重试。',
+};
 
 export async function projectIn(ctx: ApiContext, actor: Identity, id: string) {
   const project = await ctx.db.project.findFirst({ where: { id: parse(uuid, id), workspaceId: actor.workspaceId, deletedAt: null } });
@@ -75,6 +89,7 @@ export async function accountIn(ctx: ApiContext, actor: Identity, id: string) {
 }
 
 function checkAccount(credentials: { provider: string; region?: string | null; accountId?: string | null }) {
+  if (isConnectionOnlyProvider(credentials.provider)) return;
   if (credentials.provider === 'vercel' && !credentials.accountId) {
     throw new ApiError(400, 'INCOMPLETE_CREDENTIALS', '请填写 Vercel Team ID');
   }
@@ -345,7 +360,7 @@ export class ProjectAccountsController {
       const account = await tx.providerAccount.create({
         data: {
           ...details, ...identity,
-          credential: { create: { ...this.ctx.cipher.seal(token, credentialContext(identity)), masked: maskedToken(token) } },
+          credential: { create: { ...this.ctx.cipher.seal(token, credentialContext(identity)), masked: accountCredentialMask(token) } },
         },
         select: accountPublic,
       });
@@ -363,12 +378,16 @@ export class ProjectAccountsController {
   async updateAccount(@Req() request: Request, @Param('id') id: string, @Body() body: unknown) {
     const actor = await this.ctx.identity(request, 'accounts:write');
     const account = await accountIn(this.ctx, actor, id);
+    const provider = account.provider;
+    const idSchema = isConnectionOnlyProvider(provider) ? additionalAccountIds[provider] : provider === 'vercel' ? vercelTeamId : cloudflareAccountId;
+    const tokenSchema = isConnectionOnlyProvider(provider) ? additionalAccountTokens[provider] : apiToken;
     const { token, accountId, name: accountName, enabled } = parse(accountUpdate.extend({
       provider: z.never().optional(),
-      accountId: (account.provider === 'vercel' ? vercelTeamId : cloudflareAccountId).optional(),
+      token: tokenSchema.optional(),
+      accountId: idSchema.optional(),
     }), body);
     if (account.sourceAccountId && (token || enabled === true)) throw new ApiError(409, 'SHARED_ACCOUNT', '共享账户的凭证与启用状态由所有者维护');
-    const credential = token ? { ...this.ctx.cipher.seal(token, credentialContext(account)), masked: maskedToken(token) } : undefined;
+    const credential = token ? { ...this.ctx.cipher.seal(token, credentialContext(account)), masked: accountCredentialMask(token) } : undefined;
     return this.ctx.db.$transaction(async tx => {
       if (accountId !== undefined || credential) {
         await tx.$queryRaw(Prisma.sql`SELECT id FROM provider_accounts WHERE id = CAST(${account.id} AS uuid) FOR UPDATE`);
@@ -386,7 +405,7 @@ export class ProjectAccountsController {
             where: { sourceAccountId: account.id, deletedAt: null }, select: { id: true },
           });
           if (shared || current._count.targets) {
-            const label = account.provider === 'vercel' ? 'Vercel Team ID' : 'Cloudflare Account ID';
+            const label = isConnectionOnlyProvider(provider) ? additionalAccountLabel(provider) : provider === 'vercel' ? 'Vercel Team ID' : 'Cloudflare Account ID';
             throw new ApiError(409, 'ACCOUNT_ID_IN_USE', '已关联发布目标或共享的账户不能更改 ' + label);
           }
         }
@@ -409,7 +428,7 @@ export class ProjectAccountsController {
       if (!account.sourceAccountId && (enabled === false || token)) {
         const linked = await tx.providerAccount.findMany({ where: { sourceAccountId: id, deletedAt: null } });
         for (const grant of linked) {
-          const reencrypted = token ? { ...this.ctx.cipher.seal(token, credentialContext(grant)), masked: maskedToken(token) } : undefined;
+          const reencrypted = token ? { ...this.ctx.cipher.seal(token, credentialContext(grant)), masked: accountCredentialMask(token) } : undefined;
           await tx.providerAccount.update({
             where: { id: grant.id }, data: {
               ...(enabled === false ? { enabled: false } : {}),
@@ -456,7 +475,7 @@ export class ProjectAccountsController {
       const existing = await tx.providerAccount.findUnique({ where: { workspaceId_sourceAccountId: { workspaceId, sourceAccountId: id } } });
       const context = { id: existing?.id ?? randomUUID(), workspaceId, provider: source.provider };
       const token = this.ctx.cipher.open(source.credential, credentialContext(source));
-      const credential = { ...this.ctx.cipher.seal(token, credentialContext(context)), masked: maskedToken(token) };
+      const credential = { ...this.ctx.cipher.seal(token, credentialContext(context)), masked: accountCredentialMask(token) };
       const details = {
         name: source.name, accountId: source.accountId, region: source.region, area: source.area,
         enabled: true, deletedAt: null, connection: source.connection,
@@ -497,8 +516,13 @@ export class ProjectAccountsController {
     let code: string | undefined;
     try {
       if (!account.credential) throw missing();
-      const result = await getProvider(account.provider).test(providerCredentials(account, this.ctx.cipher.open(account.credential, credentialContext(account))));
-      if (result && typeof result === 'object' && 'ok' in result && result.ok === false) code = 'AUTHORIZATION';
+      const token = this.ctx.cipher.open(account.credential, credentialContext(account));
+      if (isConnectionOnlyProvider(account.provider)) {
+        await verifyAdditionalAccount(account.provider, account.accountId, token);
+      } else {
+        const result = await getProvider(account.provider).test(providerCredentials(account, token));
+        if (result && typeof result === 'object' && 'ok' in result && result.ok === false) code = 'AUTHORIZATION';
+      }
     } catch (error) {
       code = error instanceof ProviderError ? error.code : 'CONNECTION_ERROR';
     }
@@ -509,7 +533,13 @@ export class ProjectAccountsController {
     });
     if (!applied.count) throw new ApiError(409, 'ACCOUNT_CHANGED', '账户配置已更新，请重新验证连接');
     await this.ctx.audit(actor, request, code ? 'account.test-failed' : 'account.test-passed', id);
-    return { id, connection, lastCheckedAt, code };
+    return { id, connection, lastCheckedAt, code,
+      ...(code && isConnectionOnlyProvider(account.provider) && {
+        message: connectionMessages[code] ?? (account.provider === 'sftp-hosting'
+          ? 'SFTP 连接失败，请检查服务器地址、端口和主机指纹。'
+          : '无法连接服务商，请检查目标配置和网络后重试。'),
+      }),
+    };
   }
 
   @Get('provider-accounts/:id/remote-projects')
@@ -517,6 +547,7 @@ export class ProjectAccountsController {
     const actor = await this.ctx.identity(request, 'accounts:read');
     const account = await accountIn(this.ctx, actor, id);
     if (!account.enabled || !account.credential) throw new ApiError(409, 'ACCOUNT_DISABLED', '该账户目前不可用');
+    if (isConnectionOnlyProvider(account.provider)) throw new ApiError(409, 'IMPORT_UNAVAILABLE', '此平台暂未接入远程项目导入');
     if (account.sourceAccountId) {
       const targets = await this.ctx.db.deploymentTarget.findMany({
         where: { workspaceId: actor.workspaceId, accountId: id, remoteProjectId: { not: null }, remoteState: 'ACTIVE' },
@@ -539,6 +570,7 @@ export class ProjectAccountsController {
 
   private async collectAccountUsage(actor: Identity, request: Request, account: Awaited<ReturnType<typeof accountIn>>) {
     if (!account.enabled || !account.credential) throw new ApiError(409, 'ACCOUNT_DISABLED', '该账户目前不可用');
+    if (isConnectionOnlyProvider(account.provider)) throw new ApiError(409, 'USAGE_UNAVAILABLE', '此平台暂未接入远程用量');
     const provider = getProvider(account.provider);
     const credentials = providerCredentials(account, this.ctx.cipher.open(account.credential, credentialContext(account)));
     const observedAt = new Date();

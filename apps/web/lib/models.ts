@@ -1,8 +1,9 @@
 import type { ProjectReleaseTarget } from "./project-release-status";
+import type { ConnectionOnlyProvider } from "../../../packages/provider-account-settings";
 
 export type Workspace = { id: string; name: string; role: string };
 export type Session = { user: { id: string; email: string; name?: string; globalAdmin: boolean; avatarUrl?: string | null }; workspaces: Workspace[] };
-export type ProviderId = "cloudflare-workers" | "cloudflare-pages" | "tencent-edgeone" | "vercel";
+export type ProviderId = "cloudflare-workers" | "cloudflare-pages" | "tencent-edgeone" | "vercel" | ConnectionOnlyProvider;
 export type Routing = "STATIC" | "SPA";
 export const defaultProjectType = "静态站点";
 export type Project = {
@@ -11,7 +12,7 @@ export type Project = {
   createdAt?: string; updatedAt?: string; favorite?: boolean; favorites?: { id?: string }[]; tags?: string[]; categoryId?: string | null;
   targets?: ProjectReleaseTarget[];
 };
-export type Provider = { id: ProviderId; name: string; available: boolean; capabilities?: Record<string, unknown> };
+export type Provider = { id: ProviderId; name: string; available: boolean; configurable?: boolean; capabilities?: Record<string, unknown> };
 export type Account = {
   id: string; provider: ProviderId; name: string; accountId?: string; accountIdEditable?: boolean; region?: string; area?: string;
   credentialMask?: string; tokenMask?: string; maskedToken?: string; status?: string; connection?: string;
@@ -45,7 +46,13 @@ export const providerNames: Record<ProviderId, string> = {
   "cloudflare-workers": "Cloudflare Workers",
   "cloudflare-pages": "Cloudflare Pages",
   "tencent-edgeone": "腾讯云 EdgeOne",
-  vercel: "Vercel"
+  vercel: "Vercel",
+  netlify: "Netlify",
+  "github-pages": "GitHub Pages",
+  render: "Render",
+  "firebase-hosting": "Firebase Hosting",
+  "sftp-hosting": "SFTP",
+  "custom-provider": "自定义服务商",
 };
 
 export const statusNames: Record<string, string> = {

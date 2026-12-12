@@ -1,11 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import type { Request } from 'express';
-import { credentialContext, maskedToken } from '@560/security';
+import { credentialContext } from '@560/security';
 import type { Prisma } from '@560/database';
 import { z } from 'zod';
 import { type ApiContext, type Identity } from './context.ts';
 import { ApiError, uuid } from './common.ts';
 import { providerAccountCreateRequest } from './project-accounts.controller.ts';
+import { accountCredentialMask } from './provider-account-config.ts';
 import { invalidBackup, type BackupReader } from './workspace-backup-file.ts';
 
 const accountBundle = z.strictObject({
@@ -88,7 +89,7 @@ export async function importAccounts(ctx: ApiContext, actor: Identity, request: 
       const account = await tx.providerAccount.create({
         data: {
           ...details, ...identity, transferId: ref, enabled,
-          credential: { create: { ...ctx.cipher.seal(token, credentialContext(identity)), masked: maskedToken(token) } },
+          credential: { create: { ...ctx.cipher.seal(token, credentialContext(identity)), masked: accountCredentialMask(token) } },
         },
         include: { credential: true },
       });

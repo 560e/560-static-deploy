@@ -1,7 +1,8 @@
 "use client";
 
 import { BookOpen, CheckCircle2, Cloud, Code2, Copy, Eye, EyeOff, KeyRound, Plus, Terminal, Trash2, UsersRound, Webhook, X } from "lucide-react";
-import { type FormEvent, useCallback, useState } from "react";
+import { type FormEvent, useCallback, useRef, useState } from "react";
+import { accountFields, isConnectionOnlyProvider } from "../../../packages/provider-account-settings";
 import { api, errorText, items, useResource } from "../lib/api";
 import { canAdmin, formatDate, providerNames, roleNames, type Account, type ApiToken, type Member, type Provider, type ProviderId, type Workspace } from "../lib/models";
 import { Empty, Field, Header, Loading, Problem, ProviderMark, SectionHead, Status } from "./ui";
@@ -9,6 +10,7 @@ import { WorkspaceBackup } from "./workspace-backup";
 import { WorkspaceTabs } from "./workspace-tabs";
 
 function accountIdField(provider: ProviderId) {
+  if (isConnectionOnlyProvider(provider)) return { ...accountFields[provider], pattern: undefined };
   return provider === "vercel" ? {
     label: "Vercel Team ID", pattern: "team_[A-Za-z0-9]{6,64}", placeholder: "输入以 team_ 开头的团队标识",
   } : {
@@ -16,9 +18,34 @@ function accountIdField(provider: ProviderId) {
   };
 }
 
-function AccountTokenField({ replacement = false }: { replacement?: boolean }) {
+function tokenLabel(provider: ProviderId) {
+  return isConnectionOnlyProvider(provider) ? accountFields[provider].tokenLabel : "API Token";
+}
+
+function accountToken(fields: FormData, provider: ProviderId) {
+  const token = String(fields.get("token") ?? "").trim();
+  if (provider !== "sftp-hosting") return token;
+  const fingerprint = String(fields.get("fingerprint") ?? "").trim();
+  if (!token && !fingerprint) return "";
+  if (!token || !fingerprint) throw new Error("请同时填写 SSH 私钥和主机指纹。");
+  return JSON.stringify({ privateKey: token, fingerprint });
+}
+
+function AccountTokenField({ provider, replacement = false }: { provider: ProviderId; replacement?: boolean }) {
   const [reveal, setReveal] = useState(false);
-  return <Field label={replacement ? "新 API Token" : "API Token"} help={replacement ? "留空保留已保存的令牌。更换后请重新验证连接。" : "凭证通过加密保存。"}>
+  const label = tokenLabel(provider);
+  const help = replacement ? "留空保留已保存的凭证。更换后请重新验证连接。" : "凭证通过加密保存。";
+  if (provider === "firebase-hosting" || provider === "sftp-hosting") {
+    return <>
+      <Field label={replacement ? "新 " + label : label} help={help}>
+        <textarea name="token" maxLength={provider === "firebase-hosting" ? 24000 : 16000} rows={4} required={!replacement} spellCheck={false} autoComplete="off" />
+      </Field>
+      {provider === "sftp-hosting" && <Field label="SSH 主机指纹" help={replacement ? "更换私钥时同时填写主机指纹。" : "向服务器管理员获取 SHA256 主机指纹。"}>
+        <input name="fingerprint" placeholder="SHA256:…" required={!replacement} maxLength={50} autoComplete="off" spellCheck={false} />
+      </Field>}
+    </>;
+  }
+  return <Field label={replacement ? "新 " + label : label} help={help}>
     <span className="password-field">
       <input name="token" placeholder="粘贴托管服务 API Token" required={!replacement} minLength={8} maxLength={4096} type={reveal ? "text" : "password"} autoComplete="off" />
       <button type="button" className="icon-button" aria-label={reveal ? "隐藏 Token" : "显示 Token"} onClick={() => setReveal(!reveal)}>{reveal ? <EyeOff size={17} /> : <Eye size={17} />}</button>
@@ -40,13 +67,26 @@ export function Accounts({ workspace }: { workspace: Workspace }) {
   const [failure, setFailure] = useState("");
   const [success, setSuccess] = useState("");
   const [busy, setBusy] = useState("");
+  const connectionForm = useRef<HTMLElement>(null);
   const writable = canAdmin(workspace);
   const providers = result.data?.providers ?? [];
   const accounts = result.data?.accounts;
-  const available = providers.filter(item => item.available !== false);
+  const available = providers.filter(item => item.configurable ?? item.available !== false);
   const selectedProvider = available.some(item => item.id === provider) ? provider : available[0]?.id ?? provider;
   const edgeOne = selectedProvider === "tencent-edgeone";
   const createIdField = accountIdField(selectedProvider);
+
+  function configure(platform: ProviderId) {
+    setProvider(platform);
+    setShow(true);
+    setActive(null);
+    setFailure("");
+    setSuccess("");
+    requestAnimationFrame(() => {
+      connectionForm.current?.scrollIntoView({ block: "nearest" });
+      connectionForm.current?.querySelector("select")?.focus({ preventScroll: true });
+    });
+  }
 
   function open(accountId: string, mode: "view" | "edit") {
     setShow(false); setFailure(""); setSuccess("");
@@ -59,7 +99,7 @@ export function Accounts({ workspace }: { workspace: Workspace }) {
     setFailure(""); setSuccess(""); setBusy("create");
     try {
       const fieldsForProvider = edgeOne ? { region: fields.get("region"), area: fields.get("area") } : { accountId: String(fields.get("accountId")).trim() };
-      await api<Account>("/provider-accounts", id, { body: { provider: selectedProvider, name: String(fields.get("name")).trim(), token: String(fields.get("token")).trim(), ...fieldsForProvider } });
+      await api<Account>("/provider-accounts", id, { body: { provider: selectedProvider, name: String(fields.get("name")).trim(), token: accountToken(fields, selectedProvider), ...fieldsForProvider } });
       setShow(false); setSuccess("托管账户已保存。"); result.reload();
     } catch (error) { setFailure(errorText(error)); }
     finally { setBusy(""); }
@@ -69,11 +109,11 @@ export function Accounts({ workspace }: { workspace: Workspace }) {
     event.preventDefault();
     const fields = new FormData(event.currentTarget);
     const name = String(fields.get("name")).trim();
-    const token = String(fields.get("token") ?? "").trim();
     const identifier = String(fields.get("accountId") ?? "").trim();
-    const accountId = account.provider === "vercel" ? identifier : identifier.toLowerCase();
+    const accountId = account.provider === "cloudflare-workers" || account.provider === "cloudflare-pages" ? identifier.toLowerCase() : identifier;
     setFailure(""); setSuccess(""); setBusy("edit");
     try {
+      const token = accountToken(fields, account.provider);
       await api<Account>("/provider-accounts/" + account.id, id, { method: "PUT", body: {
         name,
         ...(token && { token }),
@@ -107,7 +147,7 @@ export function Accounts({ workspace }: { workspace: Workspace }) {
     {showBackup && writable && <WorkspaceBackup key={workspace.id} workspace={workspace} kind="accounts" onImported={result.reload} onClose={() => setShowBackup(false)} />}
     <Problem message={result.error ?? (active?.mode === "edit" ? undefined : failure)} retry={result.error ? result.reload : undefined} />
     {success && <div className="notice good" role="status"><CheckCircle2 size={17} />{success}</div>}
-    {show && writable && <section className="panel form-panel" aria-label="连接托管账户">
+    {show && writable && <section ref={connectionForm} className="panel form-panel" aria-label="连接托管账户">
       <SectionHead title="连接托管账户" action={<button className="icon-button" aria-label="关闭账户表单" disabled={Boolean(busy)} onClick={() => { setShow(false); setFailure(""); }}><X size={18} /></button>} />
       <form className="stack" onSubmit={save}>
         <div className="account-setup">
@@ -125,12 +165,12 @@ export function Accounts({ workspace }: { workspace: Workspace }) {
               {edgeOne ? <div className="form-columns">
                 <Field label="账户区域"><select name="region"><option value="global">国际站</option><option value="china">中国站</option></select></Field>
                 <Field label="加速区域"><select name="area"><option value="global">全球</option><option value="overseas">中国大陆以外</option><option value="mainland">中国大陆</option></select></Field>
-              </div> : <Field key={createIdField.label} label={createIdField.label}><input name="accountId" required pattern={createIdField.pattern} placeholder={createIdField.placeholder} autoComplete="off" /></Field>}
+              </div> : <Field key={createIdField.label} label={createIdField.label} help={isConnectionOnlyProvider(selectedProvider) ? accountFields[selectedProvider].help : undefined}><input name="accountId" required pattern={createIdField.pattern} placeholder={createIdField.placeholder} autoComplete="off" /></Field>}
             </div>
           </fieldset>
           <fieldset className="field-group">
             <legend>访问凭证</legend>
-            <div className="field-group-body"><AccountTokenField /></div>
+            <div className="field-group-body"><AccountTokenField key={selectedProvider} provider={selectedProvider} /></div>
           </fieldset>
         </div>
         <div className="inline-actions"><button className="button primary" disabled={Boolean(busy) || !available.length}>保存账户</button><button className="button ghost" type="button" disabled={Boolean(busy)} onClick={() => { setShow(false); setFailure(""); }}>取消</button></div>
@@ -181,7 +221,7 @@ export function Accounts({ workspace }: { workspace: Workspace }) {
               </div>
               <div className="account-fact" role="group" aria-label="访问凭证">
                 <h3>访问凭证</h3>
-                <dl className="admin-facts"><div><dt>API Token</dt><dd><code>{masked ?? "—"}</code></dd></div></dl>
+                <dl className="admin-facts"><div><dt>{tokenLabel(account.provider)}</dt><dd><code>{masked ?? "—"}</code></dd></div></dl>
               </div>
               <div className="account-fact" role="group" aria-label="连接验证">
                 <h3>连接验证</h3>
@@ -206,7 +246,7 @@ export function Accounts({ workspace }: { workspace: Workspace }) {
               </fieldset>
               <fieldset className="field-group">
                 <legend>访问凭证</legend>
-                <div className="field-group-body">{account.sourceAccountId ? <p className="muted">共享账户的令牌由账户所有者维护。</p> : <AccountTokenField replacement />}</div>
+                <div className="field-group-body">{account.sourceAccountId ? <p className="muted">共享账户的令牌由账户所有者维护。</p> : <AccountTokenField provider={account.provider} replacement />}</div>
               </fieldset>
               <Problem message={failure} />
               <div className="inline-actions">
@@ -220,15 +260,21 @@ export function Accounts({ workspace }: { workspace: Workspace }) {
       </section>
       {providers.length > 0 && <section className="panel form-panel" aria-label="发布平台">
         <SectionHead title="发布平台" />
-        <ul className="account-grid account-platforms">{providers.map(item => (
-          <li className="compact-card admin-icon-row" key={item.id}>
+        <ul className="account-grid account-platforms">{providers.map(item => {
+          const configurable = item.configurable ?? item.available !== false;
+          const label = item.name ?? providerNames[item.id];
+          const details = <>
             <ProviderMark provider={item.id} />
             <div>
-              <strong>{item.name ?? providerNames[item.id]}</strong>
-              <small>{item.available === false ? "暂不可配置" : accounts.filter(account => account.provider === item.id).length + " 个账户"}</small>
+              <strong>{label}</strong>
+              <small>{configurable ? accounts.filter(account => account.provider === item.id).length + " 个账户" + (item.available ? "" : " · 配置与验证") : "暂不可配置"}</small>
             </div>
-          </li>
-        ))}</ul>
+          </>;
+          return <li key={item.id}>{writable && configurable
+            ? <button type="button" className="compact-card admin-icon-row platform-configure" aria-label={"配置 " + label} disabled={Boolean(busy)} onClick={() => configure(item.id)}>{details}</button>
+            : <div className="compact-card admin-icon-row">{details}</div>}
+          </li>;
+        })}</ul>
       </section>}
     </div>}
   </>;

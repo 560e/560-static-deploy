@@ -41,15 +41,19 @@ async function lookupBeforeDeadline(hostname: string, signal: AbortSignal) {
   }
 }
 
+export async function resolvePublicAddress(hostname: string, signal: AbortSignal) {
+  const addresses = await lookupBeforeDeadline(hostname, signal);
+  signal.throwIfAborted();
+  if (!addresses.length || addresses.some(row => !publicAddress(row.address, row.family))) throw new Error('Unsafe DNS result');
+  return addresses[0];
+}
+
 export async function publicHttps(url: URL, options: {
   method?: string; body?: Buffer; headers?: RequestOptions['headers']; maxBytes?: number; timeoutMs?: number;
 } = {}) {
   publicUrl(url.href);
   const signal = AbortSignal.timeout(options.timeoutMs ?? 12000);
-  const addresses = await lookupBeforeDeadline(url.hostname, signal);
-  signal.throwIfAborted();
-  if (!addresses.length || addresses.some(row => !publicAddress(row.address, row.family))) throw new Error('Unsafe DNS result');
-  const { address, family } = addresses[0];
+  const { address, family } = await resolvePublicAddress(url.hostname, signal);
   return new Promise<{ status: number; body: Buffer; location?: string; setCookies?: string[] }>((resolve, reject) => {
     const req = request({
       hostname: address, family, port: 443, servername: url.hostname, path: url.pathname + url.search,

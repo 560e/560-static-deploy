@@ -3,6 +3,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Cloud, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { isConnectionOnlyProvider } from "../../../packages/provider-account-settings";
 import { api, errorText, items } from "../lib/api";
 import { canAdmin, formatDate, providerNames, type ProviderId, type Workspace } from "../lib/models";
 import { Empty, Header, Loading, Problem, ProviderMark, SectionHead, Status, TextLink } from "./ui";
@@ -32,7 +33,7 @@ type AccountUsage = {
 type RefreshStatus = { busy?: boolean; error?: string; observedAt?: string | null };
 
 function canRefresh(account: AccountUsage) {
-  return account.scope === "ACCOUNT" && account.enabled && account.connection === "CONNECTED";
+  return !isConnectionOnlyProvider(account.provider) && account.scope === "ACCOUNT" && account.enabled && account.connection === "CONNECTED";
 }
 
 function count(value: number | null) {

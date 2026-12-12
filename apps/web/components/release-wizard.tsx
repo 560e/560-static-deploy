@@ -5,6 +5,7 @@ import { releaseRecordsPath } from "./workspace-tabs";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, ArrowRight, Check, CheckCircle2, Folder, Globe2, Rocket, UploadCloud } from "lucide-react";
 import { type FormEvent, useCallback, useRef, useState } from "react";
+import { isConnectionOnlyProvider } from "../../../packages/provider-account-settings";
 import { isRootPublicSegment } from "../../../packages/validation/src/public-site-path";
 import { api, ApiError, createVersion, errorText, items, uploadAsset, type UploadCheckpoint, useResource } from "../lib/api";
 import { canWrite, formatBytes, providerNames, type Account, type Batch, type Project, type Provider, type Routing, type Target, type Version, type Workspace } from "../lib/models";
@@ -32,7 +33,8 @@ export function ReleaseWizard({ workspace, projectId, versionId }: { workspace: 
     const [projects, accounts, providers] = await Promise.all([items<Project>("/projects", id, signal),
       items<Account>("/provider-accounts", id, signal), items<Provider>("/providers", id, signal)]);
     const project = projectId ? await api<Project>("/projects/" + encodeURIComponent(projectId), id, { signal }) : undefined;
-    return { projects: projects.filter(value => !value.archivedAt), accounts: accounts.filter(account => account.enabled !== false), project, providers };
+    return { projects: projects.filter(value => !value.archivedAt),
+      accounts: accounts.filter(account => account.enabled !== false && !isConnectionOnlyProvider(account.provider)), project, providers };
   }, [id, projectId]);
   const { data, error, loading, reload } = useResource(["release-wizard", id, projectId ?? ""], load);
   const [step, setStep] = useState(projectId ? 1 : 0);

@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { accountFields, connectionOnlyProviders } from '../../packages/provider-account-settings.js';
 
 async function stubWorkspace(page: Page, { globalAdmin = true, role = 'ADMIN' } = {}) {
   await page.route('**/api/v1/**', route => route.fulfill({ json: { items: [] } }));
@@ -96,6 +97,23 @@ test('account forms group platform, account identity and the protected credentia
   const form = page.getByRole('region', { name: '连接托管账户' });
   await expect(form.getByRole('group', { name: '账户标识' }).getByLabel('账户区域')).toHaveValue('global');
   await expect(form.getByRole('group', { name: '访问凭证' }).getByLabel('API Token')).toHaveAttribute('type', 'password');
+});
+
+test('all six additional platform cards open the correct account settings', async ({ page }) => {
+  await stubWorkspace(page);
+  const names = ['Netlify', 'GitHub Pages', 'Render', 'Firebase Hosting', 'SFTP', '自定义服务商'];
+  const providers = connectionOnlyProviders.map((id, index) => ({ id, name: names[index], available: false, configurable: true }));
+  await page.route('**/api/v1/providers', route => route.fulfill({ json: { items: providers } }));
+  await page.goto('/accounts');
+  const form = page.getByRole('region', { name: '连接托管账户' });
+  for (const { id, name } of providers) {
+    await page.getByRole('button', { name: '配置 ' + name }).click();
+    await expect(form.getByLabel('托管平台')).toHaveValue(id);
+    await expect(form.getByLabel(accountFields[id].label)).toBeVisible();
+    await expect(form.getByRole('group', { name: '访问凭证' }).getByLabel(accountFields[id].tokenLabel)).toBeVisible();
+  }
+  await page.getByRole('button', { name: '配置 SFTP' }).click();
+  await expect(form.getByLabel('SSH 主机指纹')).toBeVisible();
 });
 
 test('saving a replacement hosting token uses a method supported by the CDN', async ({ page }) => {
