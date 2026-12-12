@@ -53,6 +53,7 @@ const bodySchemas: { method: 'post' | 'patch' | 'put'; path: string; schema: z.Z
   { method: 'post', path: '/projects/{id}/migrations/{migrationId}/complete', schema: migrationConfirmation },
   { method: 'patch', path: '/platform/users/{id}', schema: platformUserUpdate },
   { method: 'post', path: '/provider-accounts', schema: providerAccountCreateRequest },
+  { method: 'put', path: '/provider-accounts/{id}', schema: providerAccountUpdateRequest },
   { method: 'patch', path: '/provider-accounts/{id}', schema: providerAccountUpdateRequest },
   { method: 'patch', path: '/provider-accounts/{id}/quota', schema: quotaRequest },
   { method: 'post', path: '/providers/recommend', schema: providerRecommendationInput },

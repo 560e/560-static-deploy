@@ -98,6 +98,33 @@ test('account forms group platform, account identity and the protected credentia
   await expect(form.getByRole('group', { name: '访问凭证' }).getByLabel('API Token')).toHaveAttribute('type', 'password');
 });
 
+test('saving a replacement hosting token uses a method supported by the CDN', async ({ page }) => {
+  await stubWorkspace(page);
+  const account = { id: 'pages-account', name: '测试 Pages', provider: 'cloudflare-pages',
+    accountId: '1234567890abcdef1234567890abcdef', connection: 'INVALID', credential: { masked: '••••old1' } };
+  const token = 'fixture-replacement-token';
+  let accounts = [account];
+  await page.route('**/api/v1/provider-accounts', route => route.fulfill({ json: { items: accounts } }));
+  const accountPath = '**/api/v1/provider-accounts/' + account.id;
+  await page.route(accountPath, route => {
+    if (route.request().method() !== 'PUT') return route.fulfill({ status: 400, body: '' });
+    accounts = [{ ...account, connection: 'UNTESTED', credential: { masked: '••••oken' } }];
+    return route.fulfill({ json: accounts[0] });
+  });
+
+  await page.goto('/accounts');
+  await page.getByRole('button', { name: '编辑 测试 Pages' }).click();
+  const form = page.getByRole('region', { name: '编辑托管账户' });
+  await form.getByLabel('新 API Token').fill(token);
+  const save = page.waitForResponse(response => response.url().endsWith('/provider-accounts/' + account.id));
+  await form.getByRole('button', { name: '保存修改' }).click();
+  const response = await save;
+  expect(response.request().method()).toBe('PUT');
+  expect(response.request().postDataJSON()).toEqual({ name: account.name, token });
+  await expect(page.getByText('托管账户已更新。')).toBeVisible();
+  await expect(page.getByRole('region', { name: '账户详情' }).getByText('••••oken')).toBeVisible();
+});
+
 for (const width of [1440, 390]) {
   test(`administration puts related sections in reading order at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });

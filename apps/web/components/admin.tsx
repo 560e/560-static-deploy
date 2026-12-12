@@ -74,7 +74,7 @@ export function Accounts({ workspace }: { workspace: Workspace }) {
     const accountId = account.provider === "vercel" ? identifier : identifier.toLowerCase();
     setFailure(""); setSuccess(""); setBusy("edit");
     try {
-      await api<Account>("/provider-accounts/" + account.id, id, { method: "PATCH", body: {
+      await api<Account>("/provider-accounts/" + account.id, id, { method: "PUT", body: {
         name,
         ...(token && { token }),
         ...(accountId && accountId !== account.accountId ? { accountId } : {}),

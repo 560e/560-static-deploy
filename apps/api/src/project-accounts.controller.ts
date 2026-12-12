@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Inject, Param, Patch, Post, Query, Req, Res } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Inject, Param, Patch, Post, Put, Query, Req, Res } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
@@ -352,6 +352,11 @@ export class ProjectAccountsController {
       await this.ctx.audit(actor, request, 'account.create', account.id, tx);
       return account;
     });
+  }
+
+  @Put('provider-accounts/:id')
+  putAccount(@Req() request: Request, @Param('id') id: string, @Body() body: unknown) {
+    return this.updateAccount(request, id, body);
   }
 
   @Patch('provider-accounts/:id')

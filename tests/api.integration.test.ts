@@ -196,6 +196,30 @@ test.skipIf(!enabled)('backend association routes are documented and scoped to p
   expect(spec.paths[path + '/check'].post.responses['200'].content['application/json'].schema.properties.provider.enum).toContain('cloudbase');
 });
 
+test.skipIf(!enabled)('PUT rotates the hosting token and preserves PATCH compatibility', async () => {
+  const login = await call('/auth/login', { method: 'POST', body: {
+    email: 'integration-admin@deploy.test', password: 'integration-only-strong-password',
+  } });
+  expect(login.response.status).toBe(201);
+  const auth = login.response.headers.get('set-cookie')!.split(';')[0];
+  const options = { auth, workspace: login.data.workspaces[0].id };
+  const account = { name: 'Pages rotation ' + unique(), provider: 'cloudflare-pages',
+    accountId: '1234567890abcdef1234567890abcdef', token: 'fixture-initial-token-old1' };
+  const created = await call('/provider-accounts', { ...options, method: 'POST', body: account });
+  expect(created.response.status).toBe(201);
+  const path = '/provider-accounts/' + created.data.id;
+  const token = 'fixture-replacement-token-new2';
+  const saved = await call(path, { ...options, method: 'PUT', body: { token } });
+  expect(saved.response.status).toBe(200);
+  expect(saved.data).toMatchObject({ id: created.data.id, accountId: account.accountId, connection: 'UNTESTED',
+    credential: { masked: expect.stringMatching(/new2$/) } });
+  expect(JSON.stringify(saved.data)).not.toContain(token);
+
+  const legacySave = await call(path, { ...options, method: 'PATCH', body: { name: account.name + ' updated' } });
+  expect(legacySave.response.status).toBe(200);
+  expect(legacySave.data).toMatchObject({ name: account.name + ' updated', credential: saved.data.credential });
+});
+
 test.skipIf(!enabled)('Vercel Team IDs preserve case and become fixed when shared or bound', async () => {
   const login = await call('/auth/login', { method: 'POST', body: {
     email: 'integration-admin@deploy.test', password: 'integration-only-strong-password',
