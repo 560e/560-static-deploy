@@ -46,7 +46,6 @@ export function useSso(mode: SsoMode) {
   const [starting, setStarting] = useState(false);
   const [problem, setProblem] = useState<string>();
   const activeRequest = useRef<AbortController | null>(null);
-  const attemptedAutoStart = useRef(false);
 
   useEffect(() => {
     function onPageShow(event: PageTransitionEvent) {
@@ -64,7 +63,7 @@ export function useSso(mode: SsoMode) {
     };
   }, []);
 
-  const start = useCallback(async (body: SsoStart, replace = false) => {
+  const start = useCallback(async (body: SsoStart) => {
     if (activeRequest.current) return;
     const request = new AbortController();
     activeRequest.current = request;
@@ -72,11 +71,7 @@ export function useSso(mode: SsoMode) {
     setProblem(undefined);
     try {
       const { authorizationUrl } = await api<{ authorizationUrl: string }>(ssoPath + "/start", undefined, { body, signal: request.signal });
-      if (!request.signal.aborted) {
-        const destination = trustedAuthorizationUrl(authorizationUrl);
-        if (replace) window.location.replace(destination);
-        else window.location.assign(destination);
-      }
+      if (!request.signal.aborted) window.location.assign(trustedAuthorizationUrl(authorizationUrl));
     } catch (error) {
       if (request.signal.aborted) return;
       activeRequest.current = null;
@@ -88,14 +83,81 @@ export function useSso(mode: SsoMode) {
     }
   }, []);
 
-  const scanOnly = status.data?.enabled && !passwordLoginEnabled;
-  useEffect(() => {
-    if (mode !== "LOGIN" || !scanOnly || result || attemptedAutoStart.current) return;
-    attemptedAutoStart.current = true;
-    void start({ mode: "LOGIN" }, true);
-  }, [mode, result, scanOnly, start]);
-
   return { status, starting, pendingScan, passwordLoginEnabled, problem: problem ?? callbackProblem(mode, result, passwordLoginEnabled), start };
+}
+
+type LoginQr = { state: string; imageUrl: string; expiresIn: number };
+type ScanStatus = "waiting" | "awaiting_authorization" | "expired" | "signed_in" | "unlinked" | "failed";
+
+export function InlineWechatLogin() {
+  const [refresh, setRefresh] = useState(0);
+  const [qr, setQr] = useState<LoginQr>();
+  const [status, setStatus] = useState("");
+  const [problem, setProblem] = useState("");
+  const [imageFailed, setImageFailed] = useState(false);
+
+  useEffect(() => {
+    const request = new AbortController();
+    const { signal } = request;
+    let timer: ReturnType<typeof setTimeout>;
+
+    async function create() {
+      setQr(undefined);
+      setImageFailed(false);
+      setProblem("");
+      setStatus("正在获取二维码…");
+      try {
+        const issued = await api<LoginQr>(ssoPath + "/qr", undefined, { body: {}, signal });
+        if (signal.aborted) return;
+        setQr(issued);
+        setStatus("等待微信扫码");
+        const expiresAt = performance.now() + issued.expiresIn * 1000;
+        timer = setTimeout(() => void poll(issued.state, expiresAt), 2000);
+      } catch (error) {
+        if (signal.aborted) return;
+        if (error instanceof ApiError && error.status === 409) return window.location.reload();
+        setStatus("");
+        setProblem("暂时无法获取微信二维码，请重试。");
+      }
+    }
+
+    async function poll(state: string, expiresAt: number) {
+      try {
+        const { status } = await api<{ status: ScanStatus }>(ssoPath + "/qr/status", undefined, { body: { state }, signal });
+        if (signal.aborted) return;
+        if (status === "signed_in") return window.location.reload();
+        if (status === "expired" || (status === "waiting" && performance.now() >= expiresAt)) return void create();
+        if (status === "unlinked" || status === "failed") {
+          setQr(undefined);
+          setStatus("");
+          setProblem(status === "unlinked" ? "此微信尚未绑定工作台账号。请联系平台管理员。" : "扫码登录未完成，请重新扫码。");
+          return;
+        }
+        setStatus(status === "awaiting_authorization" ? "请打开公众号消息里的授权链接" : "等待微信扫码");
+        timer = setTimeout(() => void poll(state, expiresAt), 2000);
+      } catch (error) {
+        if (signal.aborted) return;
+        if (error instanceof ApiError && error.status === 409) return window.location.reload();
+        if (performance.now() >= expiresAt) return void create();
+        setStatus("正在重新连接扫码服务…");
+        timer = setTimeout(() => void poll(state, expiresAt), 4000);
+      }
+    }
+
+    void create();
+    return () => { request.abort(); clearTimeout(timer); };
+  }, [refresh]);
+
+  return <section className="login-qr" aria-label="微信公众号扫码登录">
+    {qr && !imageFailed && <div className="login-qr-image">
+      <img src={qr.imageUrl} alt="五六零人工智能微信公众号登录二维码" width={200} height={200}
+        referrerPolicy="no-referrer" onError={() => setImageFailed(true)} />
+    </div>}
+    {(imageFailed || problem) && <Problem message={imageFailed ? "二维码图片加载失败，请重新获取。" : problem} />}
+    <div role="status" aria-live="polite">{!imageFailed && status}</div>
+    {qr && !imageFailed && <p>用微信扫一扫，按提示关注公众号并打开授权链接。二维码过期后自动更新。</p>}
+    {(qr || problem) && <Button type="button" onClick={() => setRefresh(value => value + 1)}>重新获取二维码</Button>}
+  </section>;
 }
 
 type SsoSettings = { configured: boolean; enabled: boolean; passwordLoginEnabled: boolean; canDisablePasswordLogin: boolean; issuer: string; clientId: string; provider: string; callback: string; secretConfigured: boolean };

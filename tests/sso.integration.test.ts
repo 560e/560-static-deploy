@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, test } from 'vitest';
 import { spawn, type ChildProcess } from 'node:child_process';
-import { createHash, generateKeyPairSync, randomUUID, sign } from 'node:crypto';
+import { createHash, generateKeyPairSync, randomBytes, randomUUID, sign } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
@@ -28,6 +28,9 @@ const email = fixtureName + '@deploy.test';
 type IdentityClaims = { nonce?: string; sub?: string; email?: string };
 type TokenFixture = { claims?: IdentityClaims; invalidSignature?: boolean };
 const codes = new Map<string, TokenFixture & { challenge: string; nonce: string }>();
+const qrTransactions = new Map<string, {
+  state: string; browser: string; challenge: string; status: string; sub?: string; code?: string;
+}>();
 let issuer = '';
 let issuerServer: Server | undefined;
 let exchanges = 0;
@@ -40,6 +43,49 @@ async function startIssuer() {
   const jwk = { ...publicKey.export({ format: 'jwk' }), kid, alg: 'RS256', use: 'sig' };
   issuerServer = createServer(async (req, res) => {
     const json = (status: number, body: unknown) => res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(body));
+    const url = new URL(req.url ?? '/', issuer);
+    const params = url.searchParams;
+    const path = '/wechat-prod/oauth';
+    if (url.pathname === '/api/get-app-login' && params.get('clientId') === clientId && params.get('redirectUri') === redirectUri) {
+      return json(200, { status: 'ok', data: { name: 'fixture-app', providers: [{ name: provider, canSignIn: true,
+        provider: { name: provider, type: 'Custom', clientId: 'adapter-client', scopes: 'profile', enablePkce: true,
+          customAuthUrl: issuer + path + '/authorize' } }] } });
+    }
+    if (url.pathname === path + '/authorize' && params.get('client_id') === 'adapter-client' &&
+        params.get('redirect_uri') === issuer + '/callback' && params.get('code_challenge_method') === 'S256') {
+      const tx = randomBytes(32).toString('base64url');
+      const browser = randomBytes(32).toString('base64url');
+      qrTransactions.set(tx, { state: params.get('state')!, browser, challenge: params.get('code_challenge')!, status: 'waiting' });
+      return res.writeHead(303, { Location: path + '/login?tx=' + tx, 'Set-Cookie': '__Host-wx_sso_prod_' + tx + '=' + browser + '; Secure; HttpOnly; Path=/' }).end();
+    }
+    if (url.pathname.startsWith(path + '/')) {
+      const tx = (req.method === 'POST' ? new URLSearchParams(await text(req)) : params).get('tx') ?? '';
+      const record = qrTransactions.get(tx);
+      if (!record || req.headers.cookie !== '__Host-wx_sso_prod_' + tx + '=' + record.browser || record.status === 'expired') return json(404, {});
+      if (url.pathname === path + '/login') return res.writeHead(200, { 'Content-Type': 'text/html' }).end(
+        '<img alt="微信公众号登录二维码" src="https://mp.weixin.qq.com/cgi-bin/showqrcode?ticket=fixture-qr">');
+      if (req.headers.origin !== issuer) return json(403, {});
+      if (url.pathname === path + '/scan/status') return json(200, { status: record.status });
+      if (url.pathname === path + '/scan/finish' && record.status === 'scanned' && !record.code) {
+        record.code = randomUUID();
+        return res.writeHead(303, { Location: issuer + '/callback?' + new URLSearchParams({ code: record.code, state: record.state }) }).end();
+      }
+      return json(409, {});
+    }
+    if (url.pathname === '/api/login' && req.method === 'POST') {
+      const body = JSON.parse(await text(req));
+      const record = [...qrTransactions.values()].find(record => record.code && record.code === body.code);
+      const state = record && new URLSearchParams(Buffer.from(record.state, 'base64').toString());
+      if (!record || !state || params.get('clientId') !== clientId || params.get('redirectUri') !== redirectUri ||
+        params.get('state') !== state.get('state') || params.get('nonce') !== state.get('nonce') ||
+        params.get('code_challenge') !== state.get('code_challenge') || body.application !== state.get('application') ||
+        body.provider !== state.get('provider') || body.method !== state.get('method') || body.redirectUri !== issuer + '/callback' ||
+        createHash('sha256').update(String(body.codeVerifier)).digest('base64url') !== record.challenge) return json(400, {});
+      record.code = undefined;
+      const authorizationCode = randomUUID();
+      codes.set(authorizationCode, { challenge: params.get('code_challenge')!, nonce: params.get('nonce')!, claims: { sub: record.sub } });
+      return json(200, { status: 'ok', data: authorizationCode });
+    }
     if (req.method === 'GET' && req.url === '/.well-known/openid-configuration') {
       return json(200, {
         issuer, authorization_endpoint: issuer + '/login/oauth/authorize', token_endpoint: issuer + '/api/login/oauth/access_token',
@@ -411,6 +457,7 @@ test.skipIf(!enabled)('scan-only admits a linked SSO login and rejects both pass
     const fresh = await begin('LOGIN', undefined, { claims: { sub: subject } });
     const ssoCookie = browserCookie(await request(fresh.path, { cookie: fresh.flowCookie }), sessionCookie);
     expect(await (await request(settings, { cookie: ssoCookie })).json()).toMatchObject({ canDisablePasswordLogin: true });
+    expect((await request('/auth/sso/qr', { body: {} })).status).toBe(409);
     expect(await (await update(ssoCookie, false)).json()).toMatchObject({ enabled: true, passwordLoginEnabled: false });
     expect(await (await request('/auth/sso')).json()).toMatchObject({ enabled: true, passwordLoginEnabled: false });
     const denied = await login();
@@ -429,6 +476,41 @@ test.skipIf(!enabled)('scan-only admits a linked SSO login and rejects both pass
     expectRedirect(await request(unavailable.path, { cookie: unavailable.flowCookie }), '/?sso=unlinked');
     const allowed = await begin('LOGIN', undefined, { claims: { sub: subject } });
     expectRedirect(await request(allowed.path, { cookie: allowed.flowCookie }), '/');
+
+    expect((await request('/auth/sso/qr', { body: {}, requestOrigin: 'https://other.example.test' })).status).toBe(403);
+    const newQr = async () => {
+      const response = await request('/auth/sso/qr', { body: {} });
+      expect(response.status).toBe(200);
+      expect(response.headers.get('cache-control')).toBe('no-store');
+      const issued = await response.json();
+      expect(Object.keys(issued).sort()).toEqual(['expiresIn', 'imageUrl', 'state']);
+      expect(issued.imageUrl).toBe('https://mp.weixin.qq.com/cgi-bin/showqrcode?ticket=fixture-qr');
+      const cookie = browserCookie(response);
+      const record = [...qrTransactions.values()].at(-1)!;
+      return { record, cookie, poll: (browser = cookie) => request('/auth/sso/qr/status', { body: { state: issued.state }, cookie: browser }) };
+    };
+    const expired = await newQr();
+    expired.record.status = 'expired';
+    expect(await (await expired.poll()).json()).toEqual({ status: 'expired' });
+    const unknown = await newQr();
+    Object.assign(unknown.record, { status: 'scanned', sub: 'unbound-' + fixtureName });
+    const unlinked = await unknown.poll();
+    expect(await unlinked.json()).toEqual({ status: 'unlinked' });
+    expect(unlinked.headers.getSetCookie().every(cookie => !cookie.startsWith(sessionCookie + '='))).toBe(true);
+    const inline = await newQr();
+    expect(await (await inline.poll(expired.cookie)).json()).toEqual({ status: 'expired' });
+    expect(await (await inline.poll()).json()).toEqual({ status: 'waiting' });
+    inline.record.status = 'awaiting_authorization';
+    expect(await (await inline.poll()).json()).toEqual({ status: 'awaiting_authorization' });
+    Object.assign(inline.record, { status: 'scanned', sub: subject });
+    const before = exchanges;
+    const attempts = await Promise.all([inline.poll(), inline.poll()]);
+    const statuses = await Promise.all(attempts.map(async response => (await response.json()).status));
+    expect(statuses.toSorted()).toEqual(['expired', 'signed_in']);
+    expect(exchanges).toBe(before + 1);
+    const inlineCookie = browserCookie(attempts[statuses.indexOf('signed_in')], sessionCookie);
+    expect(await (await request('/auth/session', { cookie: inlineCookie })).json()).toMatchObject({ user: { id: user.id } });
+    expect(await (await request(settings, { cookie: inlineCookie })).json()).toMatchObject({ canDisablePasswordLogin: true });
     expect((await update(ssoCookie, true)).status).toBe(200);
     expect((await login()).status).toBe(201);
   } finally {

@@ -25,7 +25,7 @@ import { ReleaseWizard } from "./release-wizard";
 import { Settings } from "./settings";
 import { SiteAppearancePanel } from "./site-appearance";
 import { SiteCopyright, SiteSettingsPanel } from "./site-settings";
-import { SsoAccountPanel, SsoSettingsPanel, useSso } from "./sso";
+import { InlineWechatLogin, SsoAccountPanel, SsoSettingsPanel, useSso } from "./sso";
 import { Brand, Empty, Field, Loading, Problem } from "./ui";
 import { WorkspaceManagement } from "./workspace-management";
 import { ProviderUsagePage } from "./provider-usage";
@@ -99,8 +99,7 @@ function Login({ settings, notice, onToggleTheme, onSuccess }: {
       <header className="login-brand"><Brand settings={settings} /><ThemeToggle onToggle={onToggleTheme} /></header>
       <div className="login-form-wrap">
         <h1>{!sso.passwordLoginEnabled ? "微信扫码登录" : sso.pendingScan ? "绑定微信并登录" : "登录工作台"}</h1>
-        <p>{!sso.passwordLoginEnabled ? "使用微信扫描五六零账号中心的二维码。" :
-          sso.pendingScan ? "微信验证已完成。请用已注册的工作台账号和密码完成绑定。" : "管理你的静态站点、版本和托管目标。"}</p>
+        {sso.passwordLoginEnabled && <p>{sso.pendingScan ? "微信验证已完成。请用已注册的工作台账号和密码完成绑定。" : "管理你的静态站点、版本和托管目标。"}</p>}
         <div className="stack">
           {notice && <div className="notice good" role="status">{notice}</div>}
           <Problem message={sso.problem} />
@@ -118,7 +117,8 @@ function Login({ settings, notice, onToggleTheme, onSuccess }: {
           </form>}
           {!sso.passwordLoginEnabled && !sso.status.data?.enabled && <Problem message="微信扫码登录当前不可用，请联系平台管理员。" />}
           {sso.pendingScan && <Link className="button secondary" href="/">返回登录</Link>}
-          {sso.status.data?.enabled && <Button variant={sso.passwordLoginEnabled ? "secondary" : "primary"}
+          {sso.status.data?.enabled && !sso.passwordLoginEnabled && <InlineWechatLogin />}
+          {sso.status.data?.enabled && sso.passwordLoginEnabled && <Button variant="secondary"
             disabled={isSubmitting || sso.starting} onClick={() => void sso.start({ mode: "LOGIN" })}>
             <QrCode size={17} aria-hidden="true" />{sso.starting ? "正在跳转…" : "五六零微信扫码登录"}
           </Button>}

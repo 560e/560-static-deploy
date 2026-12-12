@@ -195,20 +195,55 @@ test('binding success is visible even without a workspace', async ({ page }) => 
 
 test('scan-only hides the password form even for a previous bind URL', async ({ page }) => {
   await stubSso(page, { passwordLoginEnabled: false });
-  await stubAuthorization(page);
   await page.goto('/?sso=bind&scan=' + 'a'.repeat(43));
   await expect(page.getByRole('alert').filter({ hasText: '请联系平台管理员' })).toBeVisible();
   await expect(page.getByLabel('邮箱或用户名')).toHaveCount(0);
   await expect(page.getByLabel('密码')).toHaveCount(0);
-  await expect(page.getByRole('button', { name: '五六零微信扫码登录' })).toBeEnabled();
+  await expect(page.getByRole('region', { name: '微信公众号扫码登录' })).toBeVisible();
 });
 
-test('scan-only opens the SSO QR page automatically', async ({ page }) => {
-  await stubSso(page, { passwordLoginEnabled: false });
-  await stubAuthorization(page);
-  const start = page.waitForRequest('**/api/v1/auth/sso/start');
+test('scan-only shows and refreshes the QR on Demo and signs in there', async ({ page, baseURL }) => {
+  const options = { passwordLoginEnabled: false, session: undefined as typeof memberSession | undefined };
+  await stubSso(page, options);
+  let expired = false;
+  const requests: string[] = [];
+  await page.route('**/api/v1/auth/sso/start', route => {
+    requests.push('redirect');
+    return route.fulfill({ json: { authorizationUrl } });
+  });
+  const image = 'https://mp.weixin.qq.com/cgi-bin/showqrcode?ticket=fixture-';
+  await page.route(image + '*', route => route.fulfill({
+    body: '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200"/>', contentType: 'image/svg+xml',
+  }));
+  await page.route('**/api/v1/auth/sso/qr', route => {
+    const index = expired ? 2 : 1;
+    return route.fulfill({ json: { state: 'qr-' + index, imageUrl: image + index, expiresIn: 300 } });
+  });
+  let authorized = false;
+  let allowExpiry = false;
+  await page.route('**/api/v1/auth/sso/qr/status', route => {
+    const state = route.request().postDataJSON().state;
+    requests.push(state);
+    if (state === 'qr-1') {
+      expired = allowExpiry;
+      return route.fulfill({ json: { status: expired ? 'expired' : 'waiting' } });
+    }
+    if (!authorized) return route.fulfill({ json: { status: 'awaiting_authorization' } });
+    options.session = memberSession;
+    return route.fulfill({ json: { status: 'signed_in' } });
+  });
   await page.goto('/');
-  expect((await start).postDataJSON()).toEqual({ mode: 'LOGIN' });
-  await expect(page).toHaveURL(authorizationUrl);
-  await expect(page.getByText('扫码授权测试页')).toBeVisible();
+  const qr = page.getByRole('img', { name: '五六零人工智能微信公众号登录二维码' });
+  await expect(qr).toHaveAttribute('src', image + '1');
+  await expect(page.getByLabel('邮箱或用户名')).toHaveCount(0);
+  await expect(page.getByLabel('密码')).toHaveCount(0);
+  allowExpiry = true;
+  await expect(qr).toHaveAttribute('src', image + '2');
+  await expect(page.getByRole('status').filter({ hasText: '请打开公众号消息里的授权链接' })).toBeVisible();
+  authorized = true;
+  await expect(page.getByRole('navigation', { name: '主导航' })).toBeVisible();
+  await expect(page).toHaveURL(new URL('/', baseURL).href);
+  expect(requests).not.toContain('redirect');
+  expect(requests).toContain('qr-1');
+  expect(requests.filter(state => state === 'qr-2').length).toBeGreaterThanOrEqual(2);
 });

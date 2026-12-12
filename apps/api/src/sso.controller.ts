@@ -9,6 +9,7 @@ import { APP, ApiContext, readCookie } from './context.ts';
 import { ssoConfigContext, ssoConfigKey } from '../../../packages/security/src/sso-credential.ts';
 import { lockLoginPolicy, passwordLoginEnabled, passwordLoginKey } from './login-policy.ts';
 import { deploymentSsoSettings, discoverSso, ssoCallbackPath, ssoProviderPattern, ssoSettings, type SsoSettings } from './sso-oidc.ts';
+import { finishWechatQr, startWechatQr, wechatQrStatus, type WechatQrFlow } from './sso-wechat-qr.ts';
 
 export const ssoStartInput = z.discriminatedUnion('mode', [
   z.strictObject({ mode: z.literal('LOGIN') }),
@@ -17,11 +18,15 @@ export const ssoStartInput = z.discriminatedUnion('mode', [
 
 type Binding = { userId: string; sessionId: string };
 type Flow = { verifier: string; nonce: string; binding?: Binding; revision?: string; returnTo?: '/settings/wechat' };
+type QrFlow = Flow & { qr: WechatQrFlow; revision: string };
 const flowTtl = 720;
 const bindingTtl = 300;
 const flowTokenPattern = /^[A-Za-z0-9_-]{43}$/;
 const takeFlow = "local v = redis.call('GET', KEYS[1]); if v then redis.call('DEL', KEYS[1]) end; return v";
 const flowKey = (state: string, browser: string) => 'deploy560:sso-flow:' + tokenHash(state + ':' + browser);
+const qrKey = (state: string, browser: string) => 'deploy560:sso-qr:' + tokenHash(state + ':' + browser);
+const qrStatusInput = z.strictObject({ state: z.string().regex(flowTokenPattern) });
+const qrUnavailable = () => new ApiError(503, 'SSO_QR_UNAVAILABLE', '暂时无法获取微信二维码，请稍后重试');
 const bindingKey = (revision: string, state: string, browser: string) => 'deploy560:sso-binding:' + tokenHash(revision + ':' + state + ':' + browser);
 const enabledKey = 'auth.sso.enabled';
 export const ssoToggleInput = z.strictObject({ enabled: z.boolean(), passwordLoginEnabled: z.boolean().optional() });
@@ -82,6 +87,35 @@ export class SsoController {
     if (!enabled || !settings) throw new ApiError(503, 'SSO_UNAVAILABLE', '微信扫码登录当前不可用');
     if (revision && settings.revision !== revision) throw new ApiError(409, 'SSO_CHANGED', '微信登录配置已更新，请重新扫码');
     return settings;
+  }
+
+  private async requireScanOnly(db?: SettingsDatabase, revision?: string) {
+    const { settings, enabled, passwordLoginEnabled } = await this.options(db);
+    if (!enabled || !settings) throw new ApiError(503, 'SSO_UNAVAILABLE', '微信扫码登录当前不可用');
+    if (passwordLoginEnabled || (revision && settings.revision !== revision)) {
+      throw new ApiError(409, 'SSO_CHANGED', '登录方式已更新，请刷新页面');
+    }
+    return settings;
+  }
+
+  private async authorization(settings: SsoSettings, state: string, flow: Flow) {
+    return openid.buildAuthorizationUrl(await this.configuration(settings), {
+      response_type: 'code', scope: 'openid', redirect_uri: settings.callback,
+      provider_hint: settings.provider, state, nonce: flow.nonce,
+      code_challenge: await openid.calculatePKCECodeChallenge(flow.verifier), code_challenge_method: 'S256',
+      prompt: 'login',
+    });
+  }
+
+  private async identityClaims(settings: SsoSettings, current: URL, state: string, flow: Flow) {
+    const tokens = await openid.authorizationCodeGrant(await this.configuration(settings), current, {
+      expectedState: state, expectedNonce: flow.nonce, pkceCodeVerifier: flow.verifier, idTokenExpected: true,
+    });
+    const claims = tokens.claims();
+    if (claims?.iss !== settings.issuer.origin || !claims.sub || claims.sub.length > 255) {
+      throw new Error('SSO did not return a usable identity');
+    }
+    return claims;
   }
 
   private async settingsResponse(ssoRevision?: string, db?: SettingsDatabase) {
@@ -191,22 +225,81 @@ export class SsoController {
     const input = parse(ssoStartInput, body);
     await this.ctx.throttle('sso-start', 600, 60);
     const binding = input.mode === 'LINK' ? await this.authorizeBinding(request, input.password) : undefined;
-    const configuration = await this.configuration(settings);
     const state = openid.randomState();
     const browser = opaqueToken();
     const flow: Flow = { verifier: openid.randomPKCECodeVerifier(), nonce: openid.randomNonce(), binding,
       revision: settings.revision, ...(input.mode === 'LINK' && { returnTo: input.returnTo }) };
-    const authorization = openid.buildAuthorizationUrl(configuration, {
-      response_type: 'code', scope: 'openid', redirect_uri: settings.callback,
-      provider_hint: settings.provider, state, nonce: flow.nonce,
-      code_challenge: await openid.calculatePKCECodeChallenge(flow.verifier), code_challenge_method: 'S256',
-      prompt: 'login',
-    });
+    const authorization = await this.authorization(settings, state, flow);
     const key = flowKey(state, browser);
     const sealed = this.ctx.cipher.seal(JSON.stringify(flow), key);
     await this.ctx.redis.set(key, JSON.stringify(sealed), 'EX', flowTtl);
     response.cookie(this.flowCookie(state), browser, { ...this.cookieOptions, maxAge: flowTtl * 1000 });
     return { authorizationUrl: authorization.href };
+  }
+
+  @Post('qr')
+  @HttpCode(200)
+  async createQr(@Req() request: Request, @Res({ passthrough: true }) response: Response) {
+    this.ctx.csrf(request);
+    response.setHeader('Cache-Control', 'no-store');
+    const settings = await this.requireScanOnly();
+    await this.ctx.throttle('sso-qr:' + (request.ip ?? 'unknown'), 24, 60);
+    const state = openid.randomState();
+    const browser = opaqueToken();
+    const flow = { verifier: openid.randomPKCECodeVerifier(), nonce: openid.randomNonce(), revision: settings.revision };
+    const authorization = await this.authorization(settings, state, flow);
+    const { flow: qr, imageUrl, expiresIn } = await startWechatQr(settings.issuer, settings.provider, authorization).catch(() => {
+      throw qrUnavailable();
+    });
+    const key = qrKey(state, browser);
+    const sealed = this.ctx.cipher.seal(JSON.stringify({ ...flow, qr } satisfies QrFlow), key);
+    await this.ctx.redis.set(key, JSON.stringify(sealed), 'EX', expiresIn);
+    response.cookie(this.flowCookie(state), browser, { ...this.cookieOptions, maxAge: expiresIn * 1000 });
+    return { state, imageUrl, expiresIn };
+  }
+
+  @Post('qr/status')
+  @HttpCode(200)
+  async pollQr(@Req() request: Request, @Res({ passthrough: true }) response: Response, @Body() body: unknown) {
+    this.ctx.csrf(request);
+    response.setHeader('Cache-Control', 'no-store');
+    const { state } = parse(qrStatusInput, body);
+    const cookieName = this.flowCookie(state);
+    const browser = readCookie(request, cookieName);
+    if (!browser || !flowTokenPattern.test(browser)) return { status: 'expired' };
+    const key = qrKey(state, browser);
+    const saved = await this.ctx.redis.get(key);
+    if (!saved) return { status: 'expired' };
+    const flow = JSON.parse(this.ctx.cipher.open(JSON.parse(saved), key)) as QrFlow;
+    const settings = await this.requireScanOnly(undefined, flow.revision);
+    await this.ctx.throttle(key, 40, 60);
+    const status = await wechatQrStatus(settings.issuer, flow.qr).catch(() => {
+      throw new ApiError(503, 'SSO_QR_STATUS_UNAVAILABLE', '暂时无法读取扫码状态，正在重试');
+    });
+    if (status !== 'scanned') return { status };
+    if (typeof await this.ctx.redis.eval(takeFlow, 1, key) !== 'string') return { status: 'expired' };
+    response.clearCookie(cookieName, this.cookieOptions);
+
+    try {
+      const code = await finishWechatQr(settings.issuer, flow.qr);
+      const callback = new URL(settings.callback);
+      callback.search = new URLSearchParams({ code, state, iss: settings.issuer.origin }).toString();
+      const claims = await this.identityClaims(settings, callback, state, flow);
+      const identityHash = tokenHash(claims.iss + '\0' + claims.sub);
+      const identity = await this.ctx.db.ssoIdentity.findUnique({
+        where: { identityHash }, select: { user: { select: { id: true, active: true } } },
+      });
+      if (!identity) return { status: 'unlinked' };
+      if (!identity.user.active) return { status: 'failed' };
+      await this.ctx.createSession(response, identity.user.id, {
+        ssoRevision: settings.revision, beforeSession: async tx => {
+          await this.requireScanOnly(tx, settings.revision);
+        },
+      });
+      return { status: 'signed_in' };
+    } catch {
+      return { status: 'failed' };
+    }
   }
 
   @Get('callback')
@@ -242,13 +335,7 @@ export class SsoController {
         response.redirect(303, destination + '?sso=cancelled');
         return;
       }
-      const tokens = await openid.authorizationCodeGrant(await this.configuration(settings), current, {
-        expectedState: state, expectedNonce: flow.nonce, pkceCodeVerifier: flow.verifier, idTokenExpected: true,
-      });
-      const claims = tokens.claims();
-      if (claims?.iss !== settings.issuer.origin || !claims.sub || claims.sub.length > 255) {
-        throw new Error('SSO did not return a usable identity');
-      }
+      const claims = await this.identityClaims(settings, current, state, flow);
       await this.requireAvailable(undefined, settings.revision);
       const identityHash = tokenHash(claims.iss + '\0' + claims.sub);
       if (flow.binding) {
