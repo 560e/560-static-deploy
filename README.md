@@ -19,12 +19,12 @@
 
 </div>
 
-![管理台概览，包含发布统计、近期发布和托管账户用量](docs/screenshots/overview.png)
+![管理台概览，上方显示发布统计，下方并排显示近期发布和托管账户用量](docs/screenshots/overview.png)
 
 <details>
-<summary>查看项目卡片、站点预览和发布链接</summary>
+<summary>查看项目卡片、托管平台状态和发布链接</summary>
 
-![项目管理台的四列卡片，包含封面、发布状态和直达链接](docs/screenshots/projects.png)
+![项目管理台的四列紧凑卡片，显示项目缩略图、上线状态、各托管平台的发布结果和访问链接](docs/screenshots/projects.png)
 
 </details>
 
