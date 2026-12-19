@@ -3,8 +3,8 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
-import { Activity, ArrowRight, ArrowUpRight, BookOpen, Boxes, ChevronDown, ChevronRight, CircleUserRound, Ellipsis, Globe2, KeyRound, Layers3, LayoutGrid, LogOut, Moon, PackageOpen, QrCode, Server, Settings2, Sun, UsersRound, X } from "lucide-react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { Activity, ArrowRight, ArrowUpRight, BookOpen, Boxes, ChevronDown, ChevronRight, CircleUserRound, Ellipsis, Eye, EyeOff, KeyRound, LayoutGrid, LockKeyhole, LogOut, Moon, QrCode, Server, Settings2, Sun, UserRound, UsersRound, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
@@ -18,6 +18,7 @@ import { Accounts, Developer, Team } from "./admin";
 import { AccountSettings, AvatarSettings } from "./account-settings";
 import { Button } from "./button";
 import { BatchDetail, Deployments, ReleaseDetail } from "./deployments";
+import { LoginScene } from "./login-scene";
 import { NewProject } from "./new-project";
 import { Dashboard, ProjectDetail, Projects } from "./projects";
 import { PlatformOperations } from "./platform-operations";
@@ -25,7 +26,7 @@ import { ReleaseWizard } from "./release-wizard";
 import { Settings } from "./settings";
 import { SiteAppearancePanel } from "./site-appearance";
 import { SiteCopyright, SiteSettingsPanel } from "./site-settings";
-import { InlineWechatLogin, SsoAccountPanel, SsoSettingsPanel, useSso } from "./sso";
+import { InlineWechatLogin, SsoAccountPanel, SsoSettingsPanel, useSilentWechatLogin, useSso } from "./sso";
 import { Brand, Empty, Field, Loading, Problem } from "./ui";
 import { WorkspaceManagement } from "./workspace-management";
 import { ProviderUsagePage } from "./provider-usage";
@@ -77,11 +78,16 @@ function Login({ settings, notice, onToggleTheme, onSuccess }: {
   settings: SiteSettings; notice: string; onToggleTheme(): void; onSuccess(session: Session): void;
 }) {
   const sso = useSso("LOGIN");
+  const [showPassword, setShowPassword] = useState(false);
   const router = useRouter();
+  const pathname = usePathname();
+  const params = useSearchParams();
   const { register, handleSubmit, setError, formState: { errors, isSubmitting } } = useForm<z.input<typeof credentials>, unknown, z.output<typeof credentials>>({
     resolver: zodResolver(credentials),
     defaultValues: { account: "", password: "" },
   });
+  const checkingBrowser = useSilentWechatLogin(sso.status.data?.browserReuse === true && !params.has("sso") &&
+    !currentPage(pathname, "/platform") && !isSubmitting && !sso.starting, onSuccess);
   const submit = handleSubmit(async ({ account, password }) => {
     if (!sso.passwordLoginEnabled) return;
     const body = account.includes("@") ? { email: account, password } : { username: account, password };
@@ -94,50 +100,55 @@ function Login({ settings, notice, onToggleTheme, onSuccess }: {
     }
     catch (error) { setError("root.server", { message: errorText(error) }); }
   });
-  return <main className="login">
-    <div className="login-main">
-      <header className="login-brand"><Brand settings={settings} /><ThemeToggle onToggle={onToggleTheme} /></header>
-      <div className="login-form-wrap">
-        <h1>{sso.pendingScan ? "绑定微信并登录" : "登录工作台"}</h1>
-        {sso.passwordLoginEnabled && <p>{sso.pendingScan ? "微信验证已完成。请用已注册的工作台账号和密码完成绑定。" : "管理你的静态站点、版本和托管目标。"}</p>}
-        <div className="stack">
-          {notice && <div className="notice good" role="status">{notice}</div>}
-          <Problem message={sso.problem} />
-          {sso.status.loading && <Loading label="正在读取登录方式" />}
-          {!sso.status.loading && sso.passwordLoginEnabled && <form className="stack" noValidate onSubmit={submit}>
-            <fieldset className="field-group">
-              <legend className="sr-only">工作台账号</legend>
-              <div className="field-group-body">
-                <Field label="邮箱或用户名"><input required aria-invalid={Boolean(errors.account)} autoComplete="username" autoCapitalize="none" spellCheck={false} placeholder="输入邮箱或用户名" {...register("account")} /></Field>
-                <Field label="密码"><input type="password" required aria-invalid={Boolean(errors.password)} autoComplete="current-password" placeholder="输入密码" {...register("password")} /></Field>
+  return <LoginScene settings={settings} themeToggle={<ThemeToggle onToggle={onToggleTheme} />}>
+    <div className="login-form-wrap">
+      <h1>{sso.pendingScan ? "绑定微信并登录" : "登录工作台"}</h1>
+      <p>{sso.pendingScan ? "微信验证已完成。请用已注册的工作台账号和密码完成绑定。" :
+        sso.passwordLoginEnabled ? "管理你的静态站点、版本和托管目标。" : "使用微信扫码登录"}</p>
+      {sso.status.data?.enabled && sso.passwordLoginEnabled && !sso.pendingScan &&
+        <div className="login-methods">
+          <strong>账号登录</strong>
+          <button type="button" aria-label="五六零微信扫码登录" disabled={isSubmitting || sso.starting}
+            onClick={() => void sso.start({ mode: "LOGIN" })}>
+            <QrCode size={17} aria-hidden="true" />{sso.starting ? "正在跳转…" : "微信扫码"}
+          </button>
+        </div>}
+      <div className="stack">
+        {notice && <div className="notice good" role="status">{notice}</div>}
+        <Problem message={sso.problem} />
+        {sso.status.loading && <Loading label="正在读取登录方式" />}
+        {!sso.status.loading && sso.passwordLoginEnabled && <form className="stack" noValidate onSubmit={submit}>
+          <fieldset className="field-group">
+            <legend className="sr-only">工作台账号</legend>
+            <div className="field-group-body">
+              <Field label="邮箱或用户名">
+                <span className="login-input"><UserRound size={20} aria-hidden="true" />
+                  <input required aria-invalid={Boolean(errors.account)} autoComplete="username" autoCapitalize="none" spellCheck={false} placeholder="输入邮箱或用户名" {...register("account")} />
+                </span>
+              </Field>
+              <div className="login-password">
+                <Field label="密码">
+                  <span className="login-input"><LockKeyhole size={19} aria-hidden="true" />
+                    <input type={showPassword ? "text" : "password"} required aria-invalid={Boolean(errors.password)} autoComplete="current-password" placeholder="输入密码" {...register("password")} />
+                  </span>
+                </Field>
+                <button className="icon-button" type="button" title={showPassword ? "隐藏密码" : "显示密码"} onClick={() => setShowPassword(value => !value)}>
+                  {showPassword ? <EyeOff size={19} /> : <Eye size={19} />}
+                </button>
               </div>
-            </fieldset>
-            <Problem message={errors.account?.message ?? errors.password?.message ?? errors.root?.server?.message} />
-            <Button variant="primary" type="submit" className="login-submit" disabled={isSubmitting || sso.starting}>{isSubmitting ? "登录中…" : sso.pendingScan ? "绑定并登录" : "登录"}<ArrowRight size={17} /></Button>
-          </form>}
-          {!sso.passwordLoginEnabled && !sso.status.data?.enabled && <Problem message="微信扫码登录当前不可用，请联系平台管理员。" />}
-          {sso.pendingScan && <Link className="button secondary" href="/">返回登录</Link>}
-          {sso.status.data?.enabled && !sso.passwordLoginEnabled &&
-            <InlineWechatLogin onSuccess={onSuccess} onPolicyChange={sso.status.reload} />}
-          {sso.status.data?.enabled && sso.passwordLoginEnabled && <Button variant="secondary"
-            disabled={isSubmitting || sso.starting} onClick={() => void sso.start({ mode: "LOGIN" })}>
-            <QrCode size={17} aria-hidden="true" />{sso.starting ? "正在跳转…" : "五六零微信扫码登录"}
-          </Button>}
-        </div>
+            </div>
+          </fieldset>
+          <Problem message={errors.account?.message ?? errors.password?.message ?? errors.root?.server?.message} />
+          <Button variant="primary" type="submit" className="login-submit" disabled={isSubmitting || sso.starting}>{isSubmitting ? "登录中…" : sso.pendingScan ? "绑定并登录" : "登录"}<ArrowRight size={17} /></Button>
+        </form>}
+        {!sso.passwordLoginEnabled && !sso.status.data?.enabled && <Problem message="微信扫码登录当前不可用，请联系平台管理员。" />}
+        {sso.pendingScan && <Link className="button secondary" href="/">返回登录</Link>}
+        {checkingBrowser && <Loading label="正在检查五六零账号会话" />}
+        {sso.status.data?.enabled && !sso.passwordLoginEnabled && !checkingBrowser &&
+          <InlineWechatLogin onSuccess={onSuccess} onPolicyChange={sso.status.reload} />}
       </div>
-      <SiteCopyright className="login-footer" text={settings.copyrightText} />
     </div>
-    <aside className="login-art" aria-label="发布流程">
-      <div className="login-pipeline" data-enter>
-        <h2>发布流程</h2>
-        <ol>
-          <li><span className="login-pipeline-mark"><PackageOpen size={17} aria-hidden="true" /></span><span><strong>导入站点</strong><small>上传静态文件或连接 GitHub</small></span></li>
-          <li><span className="login-pipeline-mark"><Layers3 size={17} aria-hidden="true" /></span><span><strong>管理版本</strong><small>保留每次发布的站点产物</small></span></li>
-          <li><span className="login-pipeline-mark"><Globe2 size={17} aria-hidden="true" /></span><span><strong>发布与验证</strong><small>选择托管平台，验证公网 HTTPS</small></span></li>
-        </ol>
-      </div>
-    </aside>
-  </main>;
+  </LoginScene>;
 }
 
 export function Workbench({ initialSiteSettings, initialSession, initialWorkspaceId }: {
@@ -372,7 +383,7 @@ export function Workbench({ initialSiteSettings, initialSession, initialWorkspac
     <div className="body-area" inert={menuOpen}>
       <header className="topbar"><div className="breadcrumbs"><Link href="/" className="crumb-root"><LayoutGrid size={15} aria-hidden="true" />工作台</Link><ChevronRight className="divider-crumb" size={13} aria-hidden="true" /><span>{title}</span></div><div className="top-actions">
         <ThemeToggle onToggle={toggleTheme} />
-        <Link href="/settings/account" className="icon-button" aria-label="账号设置" title="账号设置">{avatar || <CircleUserRound size={20} />}</Link>
+        <Link href="/settings/account" className="icon-button" aria-label="账号设置" title="账号设置">{avatar || <CircleUserRound size={20} />}<span>我的账户</span></Link>
       </div></header>
       <main className="content" id="main-content" data-view={parts[0] ?? "overview"} tabIndex={-1} key={workspace.id}>{logoutError && <Problem message={logoutError} />}{screen}</main>
       <SiteCopyright className="console-footer" text={settings.copyrightText} />

@@ -1,4 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
+import { once } from 'node:events';
+import { createServer } from 'node:http';
 import { defaultSiteSettings } from '../../packages/site-settings.js';
 
 const memberSession = {
@@ -7,7 +9,7 @@ const memberSession = {
 };
 const authorizationUrl = 'https://sso-provider.test/authorize?state=fixture';
 
-async function stubSso(page: Page, options: { session?: typeof memberSession; enabled?: boolean; linked?: boolean; passwordLoginEnabled?: boolean } = {}) {
+async function stubSso(page: Page, options: { session?: typeof memberSession; enabled?: boolean; linked?: boolean; passwordLoginEnabled?: boolean; browserReuse?: boolean } = {}) {
   await page.route('**/api/v1/**', route => route.fulfill({ json: { items: [] } }));
   await page.route('**/api/v1/system/site-settings', route => route.fulfill({ json: defaultSiteSettings }));
   await page.route('**/api/v1/auth/session', route => options.session
@@ -15,6 +17,7 @@ async function stubSso(page: Page, options: { session?: typeof memberSession; en
     : route.fulfill({ status: 401 }));
   await page.route('**/api/v1/auth/sso', route => route.fulfill({ json: {
     enabled: options.enabled ?? true, linked: options.linked ?? false, passwordLoginEnabled: options.passwordLoginEnabled ?? true,
+    browserReuse: options.browserReuse ?? false,
   } }));
 }
 
@@ -202,7 +205,7 @@ test('scan-only hides the password form even for a previous bind URL', async ({ 
   await expect(page.getByRole('region', { name: '微信公众号扫码登录' })).toBeVisible();
 });
 
-test('scan-only keeps the QR on the left and signs in without reloading', async ({ page, baseURL }) => {
+test('scan-only keeps the QR to the right of the artwork and signs in without reloading', async ({ page, baseURL }) => {
   const options = { passwordLoginEnabled: false, session: undefined as typeof memberSession | undefined };
   await stubSso(page, options);
   let expired = false;
@@ -241,8 +244,8 @@ test('scan-only keeps the QR on the left and signs in without reloading', async 
   await expect(qr).toHaveAttribute('src', image + '1');
   const panel = page.getByRole('region', { name: '微信公众号扫码登录' });
   await expect(panel.getByText('五六零人工智能', { exact: true })).toBeVisible();
-  const [qrBox, artBox] = await Promise.all([qr.boundingBox(), page.getByRole('complementary', { name: '发布流程' }).boundingBox()]);
-  expect(qrBox!.x + qrBox!.width).toBeLessThan(artBox!.x);
+  const [qrBox, artBox] = await Promise.all([qr.boundingBox(), page.getByRole('img', { name: '潮起北海' }).boundingBox()]);
+  expect(artBox!.x + artBox!.width).toBeLessThan(qrBox!.x);
   await expect(page.getByLabel('邮箱或用户名')).toHaveCount(0);
   await expect(page.getByLabel('密码')).toHaveCount(0);
   allowExpiry = true;
@@ -256,3 +259,67 @@ test('scan-only keeps the QR on the left and signs in without reloading', async 
   expect(requests).toContain('qr-1');
   expect(requests.filter(state => state === 'qr-2').length).toBeGreaterThanOrEqual(2);
 });
+
+for (const scenario of ['reuse', 'no-session', 'legacy', 'disabled'] as const) {
+  test('browser reuse preserves the original page with ' + scenario, async ({ page, context, baseURL }) => {
+    const location = new URL('/projects', baseURL);
+    const callback = new URL('/api/v1/auth/sso/callback', location);
+    const state = 's'.repeat(43);
+    const issuerSawSession: boolean[] = [];
+    const issuer = createServer((request, response) => {
+      if (request.url === '/result') return response.writeHead(204).end();
+      issuerSawSession.push(Boolean(request.headers.cookie?.includes('fixture-sso=present')));
+      if (scenario === 'legacy') return response.writeHead(200, { 'Content-Type': 'text/html', 'X-Frame-Options': 'DENY' })
+        .end('<h1>Legacy login</h1>');
+      return response.writeHead(303, { Location: '/result' }).end();
+    }).listen(0, '127.0.0.1');
+    await once(issuer, 'listening');
+    try {
+      const address = issuer.address();
+      if (!address || typeof address === 'string') throw new Error('Missing fixture issuer');
+      const origin = 'http://127.0.0.1:' + address.port;
+      const start = origin + '/login/oauth/authorize?' + new URLSearchParams({ state, prompt: 'none', redirect_uri: callback.href });
+      const options = { passwordLoginEnabled: false, browserReuse: scenario !== 'disabled', session: undefined as typeof memberSession | undefined };
+      if (scenario === 'reuse') await context.addCookies([{ name: 'fixture-sso', value: 'present', url: origin, httpOnly: true, sameSite: 'Lax' }]);
+      await stubSso(page, options);
+      const attempts: string[] = [];
+      const navigations: string[] = [];
+      page.on('request', request => {
+        if (request.isNavigationRequest() && request.frame() === page.mainFrame()) navigations.push(request.url());
+      });
+      await page.route('**/api/v1/auth/sso/start', route => {
+        attempts.push(route.request().postDataJSON().mode);
+        return route.fulfill({ json: { authorizationUrl: start, state } });
+      });
+      await page.route('**/api/v1/auth/sso/silent/complete', route => {
+        expect(route.request().postDataJSON()).toEqual({ state });
+        attempts.push('complete');
+        if (!issuerSawSession.includes(true)) return route.fulfill({ json: { status: 'scan' } });
+        options.session = memberSession;
+        return route.fulfill({ json: { status: 'signed_in' } });
+      });
+      const image = 'https://mp.weixin.qq.com/cgi-bin/showqrcode?ticket=fixture';
+      await page.route(image, route => route.fulfill({ body: '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200"/>', contentType: 'image/svg+xml' }));
+      await page.route('**/api/v1/auth/sso/qr', route => {
+        attempts.push('qr');
+        return route.fulfill({ json: { state, imageUrl: image, expiresIn: 300 } });
+      });
+      await page.route('**/api/v1/auth/sso/qr/status', route => route.fulfill({ json: { status: 'waiting' } }));
+      await page.goto(location.href);
+      if (scenario === 'reuse') {
+        await expect(page.getByRole('navigation', { name: '主导航' })).toBeVisible({ timeout: 12000 });
+        expect(attempts).toEqual(['SILENT', 'complete']);
+        expect(issuerSawSession).toEqual([true]);
+      } else {
+        await expect(page.getByRole('img', { name: '五六零人工智能微信公众号登录二维码' })).toBeVisible({ timeout: 12000 });
+        expect(attempts.filter(value => value === 'SILENT')).toHaveLength(scenario === 'disabled' ? 0 : 1);
+        expect(issuerSawSession).toEqual(scenario === 'disabled' ? [] : [false]);
+      }
+      await expect(page).toHaveURL(location.href);
+      expect(navigations).toEqual([location.href]);
+    } finally {
+      issuer.close();
+      issuer.closeAllConnections();
+    }
+  });
+}

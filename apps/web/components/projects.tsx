@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Activity, Archive, ArrowLeft, ArrowRight, ArrowUpRight, CheckCircle2, ChevronRight, CircleMinus, CircleX, Clock3, Cloud, CloudOff, Download, Flag, Folder, Globe2, HardDrive, Layers3, LayoutGrid, List, Plus, RefreshCw, Search, Server, Trash2, TriangleAlert, X } from "lucide-react";
+import { Activity, Archive, ArrowLeft, ArrowRight, ArrowUpRight, CheckCircle2, ChevronRight, CircleMinus, CircleX, Clock3, Cloud, CloudOff, Download, Flag, Folder, Globe2, HardDrive, Layers3, LayoutGrid, Link2, List, Plus, RefreshCw, Rocket, Search, Send, Trash2, TriangleAlert, X } from "lucide-react";
 import { type FormEvent, useCallback, useId, useState } from "react";
 import { api, downloadVersion, errorText, items, useDeploymentUpdates, useResource } from "../lib/api";
 import { canAdmin, canWrite, defaultProjectType, deploymentActive, deploymentStatus, formatBytes, formatDate, providerNames, webUrl, type Deployment, type Domain, type Project, type ProviderId, type Stats, type Target, type Version, type Workspace } from "../lib/models";
@@ -40,18 +40,17 @@ export function Dashboard({ workspace }: { workspace: Workspace }) {
   useDeploymentUpdates(workspace.id, result.reload, Boolean(recent?.some(deploymentActive)));
   const writable = canWrite(workspace);
   const statCards = [
-    { name: "静态项目", value: stats?.projects, link: "/projects", Icon: Folder },
-    { name: "已上线项目", value: stats?.online, link: "/projects", Icon: Globe2 },
-    { name: "已连接账户", value: stats?.connectedAccounts, link: "/accounts", Icon: Server },
-    { name: "发布次数", value: stats?.deployments, link: releaseRecordsPath, Icon: Activity },
+    { name: "静态项目", value: stats?.projects, link: "/projects", Icon: Layers3, art: "island" },
+    { name: "已上线项目", value: stats?.online, link: "/projects", Icon: Rocket, art: "current" },
+    { name: "已连接账户", value: stats?.connectedAccounts, link: "/accounts", Icon: Link2, art: "pearl" },
+    { name: "发布次数", value: stats?.deployments, link: releaseRecordsPath, Icon: Send, art: "sunset" },
   ];
   return <div className="page-column project-dashboard">
     <Header title="工作台概览" description={workspace.name} actions={writable && <Go href="/deployments/new" kind="primary">开始发布<ArrowRight size={16} /></Go>} />
     <ul className="dashboard-summary" aria-label="工作空间统计" role="list">
-      {statCards.map(({ name, value, link, Icon }) => <li key={name}><Link href={link} className="compact-card dashboard-stat">
-        <span className="dashboard-stat-label"><Icon size={15} aria-hidden="true" /><span className="stat-name">{name}</span></span>
+      {statCards.map(({ name, value, link, Icon, art }) => <li key={name}><Link href={link} className="dashboard-stat" data-art={art}>
+        <span className="dashboard-stat-label"><Icon size={21} aria-hidden="true" /><span className="stat-name">{name}</span></span>
         <strong>{value?.toLocaleString("zh-CN") ?? "—"}</strong>
-        <ChevronRight className="dashboard-stat-arrow" size={15} aria-hidden="true" />
       </Link></li>)}
     </ul>
     <div className="dashboard-details">

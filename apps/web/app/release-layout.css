@@ -1,10 +1,37 @@
 .release-wizard .wizard-steps {
-  padding: 10px;
+  padding: 15px 18px;
+  gap: 14px;
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--surface);
+  box-shadow: var(--shadow);
 }
+.release-wizard .wizard-steps li > span {
+  width: 38px; height: 38px;
+  border-radius: 50%;
+  transition: background-color .18s var(--ease-ui), color .18s var(--ease-ui);
+}
+.release-wizard .wizard-steps li.current > span { box-shadow: 0 0 0 4px var(--primary-tint); }
+.release-wizard .wizard-steps li.current strong { color: var(--primary-text); }
+.release-wizard .wizard-steps li small { color: var(--muted); font-size: 12px; }
+.release-wizard .wizard-steps li i { height: 2px; border-radius: 2px; background: var(--line); }
+.release-wizard .wizard-steps li.complete i { background: var(--good); }
+.wizard-form .wizard-actions {
+  background: var(--raised);
+  border-end-start-radius: inherit;
+  border-end-end-radius: inherit;
+}
+.release-wizard .check-card {
+  min-width: 0; padding: 12px;
+  transition: border-color .18s var(--ease-ui), box-shadow .18s var(--ease-ui);
+}
+.release-wizard .check-card input { margin: 0; }
+.release-wizard .check-card:has(input:enabled):hover { border-color: var(--primary); }
+.release-wizard .check-card.checked { box-shadow: inset 0 0 0 1px var(--primary); }
 
+.release-wizard-summary, .release-batch-summary {
+  background: linear-gradient(180deg, color-mix(in srgb, var(--primary-tint) 54%, var(--surface)), var(--surface) 78px);
+}
 .release-wizard-summary h2 { font-size: 16px; line-height: 1.4; }
 .release-wizard-summary .wizard-foot { align-items: flex-start; }
 .release-wizard-summary .wizard-foot svg { margin-top: 2px; }
@@ -15,7 +42,7 @@
   grid-template-columns: minmax(74px, .85fr) minmax(0, 1.6fr);
   align-items: baseline;
   gap: 8px;
-  padding-block: 7px;
+  padding-block: 10px;
   border-top: 1px solid var(--line);
 }
 .release-facts > div:first-child { border-top: 0; padding-top: 0; }
@@ -23,7 +50,7 @@
 .release-facts dt { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; }
 .release-facts dt svg { color: var(--primary-text); }
 .release-facts dd { min-width: 0; font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
-.release-facts dd small { display: block; margin-top: 3px; color: var(--muted); font-size: 12px; font-weight: 500; }
+.release-facts dd small { display: block; margin-top: 4px; color: var(--muted); font-size: 12px; font-weight: 500; }
 .release-facts .provider-label { white-space: normal; }
 .release-selected-accounts { display: grid; gap: 2px; list-style: none; margin: 4px 0 0; padding: 0; color: var(--muted); font-size: 12px; font-weight: 500; }
 
@@ -34,18 +61,20 @@
 
 .release-records-controls {
   display: grid;
-  grid-template-columns: auto minmax(260px, 1fr);
-  align-items: start;
-  gap: 8px;
+  grid-template-columns: auto minmax(300px, 1fr);
+  align-items: center;
+  gap: 12px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line);
 }
 .release-status-filters {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
-  padding: 4px;
+  gap: 3px;
+  padding: 3px;
   border: 1px solid var(--line);
   border-radius: var(--control-radius);
-  background: var(--subtle);
+  background: var(--raised);
 }
 .release-status-filters button {
   display: flex;
@@ -53,7 +82,7 @@
   justify-content: center;
   gap: 7px;
   min-height: var(--compact-button-height, 34px);
-  padding: 6px 10px;
+  padding: 4px 10px;
   border: 1px solid transparent;
   border-radius: calc(var(--control-radius) - 3px);
   background: transparent;
@@ -61,10 +90,11 @@
   font-size: 13px;
   font-weight: 600;
   white-space: nowrap;
+  transition: color .16s var(--ease-ui), background-color .16s var(--ease-ui);
 }
 .release-status-filters button:hover { color: var(--text); }
 .release-status-filters [aria-pressed="true"] { border-color: var(--line); background: var(--surface); color: var(--primary-text); box-shadow: var(--shadow); }
-.release-status-filters button span { min-width: 19px; padding-inline: 3px; text-align: center; border-radius: 6px; background: var(--surface); font-size: 11px; font-variant-numeric: tabular-nums; }
+.release-status-filters button span { min-width: 19px; padding: 1px 5px; text-align: center; border-radius: 6px; background: var(--subtle); font-size: 11px; font-variant-numeric: tabular-nums; }
 .release-status-filters [aria-pressed="true"] span { background: var(--primary-tint); }
 .release-records-search {
   display: grid;
@@ -80,26 +110,34 @@
 .release-records .data-table { min-width: 560px; }
 .release-records .table-title { overflow-wrap: anywhere; }
 .data-table .release-table-compact { display: none; }
+@media (min-width: 621px) {
+  .release-records .data-table :is(th, td) { padding-block: 10px; }
+}
 
 .release-progress { display: grid; gap: 9px; }
 .release-progress p { display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 10px; }
-.release-progress strong { font-size: 28px; font-variant-numeric: tabular-nums; line-height: 1.2; }
+.release-progress strong { font-size: 28px; color: var(--primary-text); font-variant-numeric: tabular-nums; line-height: 1.2; }
 .release-progress span { color: var(--muted); font-size: 13px; }
 .release-progress progress { display: block; width: 100%; height: 9px; border: 0; border-radius: 99px; overflow: hidden; accent-color: var(--good); }
 .release-progress progress::-webkit-progress-bar { background: var(--subtle); }
-.release-progress progress::-webkit-progress-value { background: var(--good); }
-.release-progress progress::-moz-progress-bar { background: var(--good); }
+.release-progress progress::-webkit-progress-value { border-radius: 99px; background: linear-gradient(90deg, #087970, #26b995); }
+.release-progress progress::-moz-progress-bar { border-radius: 99px; background: linear-gradient(90deg, #087970, #26b995); }
 
 .release-detail .release-summary { justify-content: initial; }
 .release-detail .release-summary-top { flex: 1 1 255px; }
 .release-detail .release-summary > .notice { flex: 1 1 100%; }
 .release-detail .log-panel .section-head { flex-wrap: wrap; align-items: center; }
 .release-detail .log-panel > .notice { margin: 0 18px 12px; }
+.release-detail .log-panel .logs { padding: 12px 16px; background: #09212d; color: #d8e9ed; }
+.release-detail .logs li { gap: 4px 10px; padding-block: 7px; }
+.release-detail .logs li:last-child { border-bottom: 0; }
+.release-detail .logs time { color: #a3becc; }
+.release-detail .logs .log-stage { color: #78e7cd; }
 .release-detail .log-message { min-width: 0; }
 .release-address { display: block; }
 
 @media (min-width: 1001px) {
-  .release-wizard-summary { position: sticky; top: calc(82px + var(--safe-top)); }
+  .release-wizard-summary { position: sticky; top: calc(76px + var(--safe-top)); }
 }
 
 @media (min-width: 1001px) and (max-width: 1360px) {
@@ -109,15 +147,25 @@
 }
 
 @media (max-width: 620px) {
-  .release-wizard .wizard-steps { padding: 9px; }
+  .release-wizard .wizard-steps { padding: 12px 9px; gap: 8px; }
+  .release-wizard .wizard-steps li { flex-direction: column; text-align: center; }
+  .release-wizard .wizard-steps li > span { width: 31px; height: 31px; }
+  .release-wizard .wizard-steps li i { display: none; }
+  .release-wizard .check-card { padding: 10px 8px; }
+  .release-records-controls { gap: 9px; }
   .release-records .data-table { min-width: 0; }
-  .release-records-search { justify-content: flex-start; }
+  .release-records-search { width: 100%; }
   .release-records-search .search { max-width: none; }
-  .release-records-search select { flex: 1 1 130px; }
   .release-status-filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%; }
   .release-status-filters button { min-height: 44px; padding-inline: 6px; }
+  .release-detail .log-panel .logs { padding: 9px 12px; }
   .release-detail .logs li { flex-wrap: wrap; gap: 2px 8px; }
   .release-detail .logs .log-message { flex-basis: 100%; }
+}
+
+@media (max-width: 480px) {
+  .release-records-search { grid-template-columns: minmax(0, 1fr); }
+  .release-records-search select { width: 100%; }
 }
 
 @media (max-width: 440px) {
@@ -126,9 +174,3 @@
   .release-recommendation-row { grid-template-columns: 33px minmax(0, 1fr); }
   .release-recommendation-row > .button { grid-column: 2; justify-self: start; }
 }
-
-.release-records-controls { padding-block: 0 8px; border-bottom: 1px solid var(--line); }
-.release-wizard .wizard-steps { padding: 8px 12px; }
-.wizard-form .section-head { border-bottom-color: var(--line); }
-.release-wizard-summary { border-top: 3px solid var(--primary); }
-.release-detail .log-panel .logs { background: #18222f; }

@@ -80,6 +80,7 @@ async function startIssuer() {
         params.get('state') !== state.get('state') || params.get('nonce') !== state.get('nonce') ||
         params.get('code_challenge') !== state.get('code_challenge') || body.application !== state.get('application') ||
         body.provider !== state.get('provider') || body.method !== state.get('method') || body.redirectUri !== issuer + '/callback' ||
+        body.callbackState !== record.state ||
         createHash('sha256').update(String(body.codeVerifier)).digest('base64url') !== record.challenge) return json(400, {});
       record.code = undefined;
       const authorizationCode = randomUUID();
@@ -153,7 +154,7 @@ function browserCookie(response: Response, name?: string) {
   return cookie!.split(';')[0];
 }
 
-async function begin(mode: 'LOGIN' | 'LINK', cookie?: string, token?: TokenFixture, returnTo?: '/settings/wechat') {
+async function begin(mode: 'LOGIN' | 'LINK' | 'SILENT', cookie?: string, token?: TokenFixture, returnTo?: '/settings/wechat') {
   const body = mode === 'LINK' ? { mode, password, returnTo } : { mode };
   const response = await request('/auth/sso/start', { body, cookie });
   expect(response.status).toBe(200);
@@ -165,18 +166,20 @@ async function begin(mode: 'LOGIN' | 'LINK', cookie?: string, token?: TokenFixtu
     response_type: 'code', client_id: clientId, redirect_uri: redirectUri,
     provider_hint: provider, code_challenge_method: 'S256',
   });
-  if (mode === 'LINK') expect(params.get('prompt')).toBe('login');
+  expect(params.get('prompt')).toBe(mode === 'SILENT' ? 'none' : 'login');
   const state = params.get('state');
   const nonce = params.get('nonce');
   const challenge = params.get('code_challenge');
   expect(state).toBeTruthy();
   expect(nonce).toBeTruthy();
+  expect(nonce?.startsWith('sso1_')).toBe(mode === 'SILENT');
   expect(challenge).toMatch(/^[A-Za-z0-9_-]{43}$/);
   const code = randomUUID();
   codes.set(code, { challenge: challenge!, nonce: nonce!, ...token });
   return {
     flowCookie: browserCookie(response),
-    path: '/auth/sso/callback?' + new URLSearchParams({ code, state: state! }),
+    state: state!,
+    path: '/auth/sso/callback?' + new URLSearchParams({ code, state: state!, ...(mode === 'SILENT' && { iss: issuer }) }),
   };
 }
 
@@ -197,6 +200,7 @@ beforeAll(async () => {
       BOOTSTRAP_EMAIL: '', BOOTSTRAP_PASSWORD: '',
       SSO_ISSUER: issuer, SSO_CLIENT_ID: clientId,
       SSO_CLIENT_SECRET: clientSecret, SSO_WECHAT_PROVIDER: provider, SSO_ALLOW_HTTP_LOOPBACK: 'true',
+      SSO_BROWSER_REUSE_ENABLED: 'true',
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -232,10 +236,90 @@ afterAll(async () => {
 test.skipIf(!enabled)('public SSO status and same-origin flow initiation', async () => {
   const status = await request('/auth/sso');
   expect(status.status).toBe(200);
-  expect(await status.json()).toEqual({ enabled: true, linked: false, passwordLoginEnabled: true });
+  expect(await status.json()).toEqual({ enabled: true, linked: false, passwordLoginEnabled: true, browserReuse: true });
   const body = { mode: 'LOGIN' };
   for (const requestOrigin of ['', 'https://other.example.test']) {
     expect((await request('/auth/sso/start', { body, requestOrigin })).status).toBe(403);
+  }
+});
+
+test.skipIf(!enabled)('silent login is restricted to an active linked ordinary user and consumes browser-bound proof once', async () => {
+  const db = createDatabase(database);
+  const { tokenHash } = await import('../packages/security/src/index.ts');
+  const fixture = 'reuse-' + randomUUID().slice(0, 8);
+  const workspace = await db.workspace.create({ data: { name: 'Reuse fixture', slug: fixture } });
+  const subjects = ['ordinary', 'global-admin', 'workspace-admin', 'disabled'];
+  const users: string[] = [];
+  async function verify(path: string, flowCookie: string) {
+    const callback = await request(path, { cookie: flowCookie });
+    expect(callback.status).toBe(204);
+    expect(callback.headers.get('cache-control')).toBe('no-store');
+    expect(callback.headers.getSetCookie().every(cookie => !cookie.startsWith(sessionCookie + '='))).toBe(true);
+  }
+  const complete = (flow: Awaited<ReturnType<typeof begin>>, cookie = flow.flowCookie, requestOrigin?: string) =>
+    request('/auth/sso/silent/complete', { body: { state: flow.state }, cookie, requestOrigin });
+  try {
+    for (const subject of subjects) {
+      const user = await db.user.create({ data: {
+        email: subject + '-' + fixture + '@deploy.test', name: subject, passwordHash: await passwordHash(password),
+        globalAdmin: subject === 'global-admin', active: subject !== 'disabled',
+        memberships: { create: { workspaceId: workspace.id, role: subject === 'workspace-admin' ? 'ADMIN' : 'MEMBER' } },
+      } });
+      users.push(user.id);
+      await db.ssoIdentity.create({ data: {
+        identityHash: tokenHash(issuer + '\0' + subject + fixture), issuer, userId: user.id,
+      } });
+    }
+    for (const subject of [...subjects.slice(1), 'unbound']) {
+      const flow = await begin('SILENT', undefined, { claims: { sub: subject + fixture } });
+      await verify(flow.path, flow.flowCookie);
+      expect(await (await complete(flow)).json()).toEqual({ status: 'scan' });
+    }
+    const none = await begin('SILENT');
+    const before = exchanges;
+    await verify('/auth/sso/callback?' + new URLSearchParams({ state: none.state, error: 'login_required', iss: issuer }), none.flowCookie);
+    expect(exchanges).toBe(before);
+    expect(await (await complete(none)).json()).toEqual({ status: 'scan' });
+    const claims = { sub: 'ordinary' + fixture };
+    for (const invalid of [{ invalidSignature: true }, { claims: { ...claims, nonce: 'wrong-nonce' } }]) {
+      const flow = await begin('SILENT', undefined, { claims, ...invalid });
+      await verify(flow.path, flow.flowCookie);
+      expect(await (await complete(flow)).json()).toEqual({ status: 'scan' });
+    }
+    const flow = await begin('SILENT', undefined, { claims });
+    await verify(flow.path, flow.flowCookie);
+    expect(await (await complete(flow, '')).json()).toEqual({ status: 'scan' });
+    expect((await complete(flow, flow.flowCookie, 'https://outside.example.test')).status).toBe(403);
+    const signed = await complete(flow);
+    expect(await signed.json()).toEqual({ status: 'signed_in' });
+    const cookie = browserCookie(signed, sessionCookie);
+    expect(await (await request('/auth/session', { cookie })).json()).toMatchObject({ user: { id: users[0] } });
+    const sessions = await db.userSession.findMany({ where: { userId: users[0] } });
+    expect(sessions).toEqual([expect.objectContaining({ ssoRevision: null })]);
+    expect(await (await complete(flow)).json()).toEqual({ status: 'scan' });
+    expect((await request('/auth/sso/start', { cookie, body: { mode: 'SILENT' } })).status).toBe(409);
+
+    const promoted = await begin('SILENT', undefined, { claims });
+    await verify(promoted.path, promoted.flowCookie);
+    const logout = await request('/auth/logout', { cookie, body: {} });
+    const manual = browserCookie(logout, 'deploy560_manual_login');
+    expect((await (await request('/auth/sso', { cookie: manual })).json()).browserReuse).toBeUndefined();
+    expect((await request('/auth/sso/start', { cookie: manual, body: { mode: 'SILENT' } })).status).toBe(409);
+    expect(await (await complete(promoted, manual + '; ' + promoted.flowCookie)).json()).toEqual({ status: 'scan' });
+    const manualFlow = await begin('LOGIN', manual, { claims });
+    const login = await request(manualFlow.path, { cookie: manual + '; ' + manualFlow.flowCookie });
+    expectRedirect(login, '/');
+    expect(login.headers.getSetCookie().some(value => value.startsWith('deploy560_manual_login=;'))).toBe(true);
+
+    await db.user.update({ where: { id: users[0] }, data: { globalAdmin: true } });
+    expect(await (await complete(promoted)).json()).toEqual({ status: 'scan' });
+  } finally {
+    await db.userSession.deleteMany({ where: { userId: { in: users } } });
+    await db.ssoIdentity.deleteMany({ where: { userId: { in: users } } });
+    await db.workspaceMember.deleteMany({ where: { workspaceId: workspace.id } });
+    await db.user.deleteMany({ where: { id: { in: users } } });
+    await db.workspace.delete({ where: { id: workspace.id } });
+    await db.$disconnect();
   }
 });
 

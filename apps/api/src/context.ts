@@ -9,6 +9,7 @@ import { lockLoginPolicy, requirePasswordLogin } from './login-policy.ts';
 
 export const APP = Symbol('api context');
 const sessionCookie = 'deploy560_session';
+const manualLoginCookie = 'deploy560_manual_login';
 const sessionAgeMs = 12 * 60 * 60 * 1000;
 const readMethods = new Set(['GET', 'HEAD', 'OPTIONS']);
 const actorSelect = { id: true, email: true, name: true, globalAdmin: true, active: true } as const;
@@ -22,6 +23,10 @@ type AuditDatabase = Pick<PrismaClient, 'auditLog'>;
 
 export function readCookie(request: Request, name: string) {
   return request.headers.cookie?.split(';').map(part => part.trim()).find(part => part.startsWith(name + '='))?.slice(name.length + 1);
+}
+
+export function browserReuseSuppressed(request: Request) {
+  return readCookie(request, manualLoginCookie) === '1';
 }
 
 export class ApiContext {
@@ -111,6 +116,7 @@ export class ApiContext {
       await tx.userSession.create({ data });
     });
     response.cookie(sessionCookie, token, { httpOnly: true, secure: this.publicOrigin.protocol === 'https:', sameSite: 'lax', path: '/', maxAge: sessionAgeMs });
+    if (process.env.SSO_BROWSER_REUSE_ENABLED === 'true') response.clearCookie(manualLoginCookie, { path: '/' });
   }
 
   async authenticate(request: Request): Promise<Session> {
@@ -168,6 +174,10 @@ export class ApiContext {
 
   clearSessionCookie(response: Response) {
     response.clearCookie(sessionCookie, { path: '/' });
+    if (process.env.SSO_BROWSER_REUSE_ENABLED === 'true') {
+      response.cookie(manualLoginCookie, '1', { httpOnly: true, secure: this.publicOrigin.protocol === 'https:',
+        sameSite: 'lax', path: '/', maxAge: 7 * 24 * 60 * 60 * 1000 });
+    }
   }
 
   audit(actor: { user: Pick<Actor, 'id'>; workspaceId?: string }, request: Request | undefined, action: string, resourceId?: string, db: AuditDatabase = this.db) {

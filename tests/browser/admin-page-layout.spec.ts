@@ -53,7 +53,7 @@ test('regular members cannot open administrator settings by URL', async ({ page 
   await stubWorkspace(page, { globalAdmin: false, role: 'MEMBER' });
   await page.goto('/settings/quota');
   const navigation = page.getByRole('navigation', { name: '设置分区' });
-  await expect(navigation.getByRole('link')).toHaveCount(2);
+  await expect(navigation.getByRole('link')).toHaveText(['账户与工作空间', '账号设置', '微信登录', '外观']);
   await expect(page.getByRole('heading', { name: '此设置不可用' })).toBeVisible();
   await expect(page.getByRole('region', { name: '托管账户配额' })).toHaveCount(0);
   await navigation.getByRole('link', { name: '外观', exact: true }).click();
@@ -169,7 +169,7 @@ for (const width of [1440, 390]) {
     await page.goto('/settings/site');
     const site = page.getByRole('region', { name: '站点设置' });
     await expect(site.getByRole('group', { name: '站点标识' }).getByLabel('站点标题')).toHaveValue('静态发布');
-    await expect(site.getByRole('group', { name: '站点图标' }).getByLabel('选择文件')).toBeVisible();
+    await expect(site.getByRole('group', { name: '站点图标' }).getByLabel('选择并保存')).toBeVisible();
     await expectAligned(site, page.getByRole('region', { name: '统一发布域名' }), false);
     const settingsNav = page.getByRole('navigation', { name: '设置分区' });
     await expectAligned(settingsNav, site, width > 1100);
@@ -285,11 +285,14 @@ for (const width of [1440, 1024, 390, 320]) {
 
     const logo = page.getByRole('group', { name: '站点 Logo', exact: true });
     const fileName = '超长的品牌图片名称'.repeat(8) + '.png';
-    await logo.getByLabel('选择文件', { exact: true }).setInputFiles({
+    // Auto-save clears the draft on success. Verify long names and the retry row on failure.
+    await page.route('**/api/v1/system/site-settings/assets/logo', route =>
+      route.fulfill({ status: 503, json: { message: '暂时无法保存图片' } }));
+    await logo.getByLabel('选择并保存', { exact: true }).setInputFiles({
       name: fileName, mimeType: 'image/png', buffer: Buffer.from('layout-fixture'),
     });
     await expect(logo.getByText(fileName, { exact: true })).toBeVisible();
-    await expect(logo.getByRole('button', { name: '上传 Logo' })).toBeEnabled();
+    await expect(logo.getByRole('button', { name: '重试保存' })).toBeEnabled();
     expect(await page.locator('main').evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
   });
 }

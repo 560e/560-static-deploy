@@ -2,7 +2,7 @@ export const displayModes = ['system', 'light', 'dark'] as const;
 export type DisplayMode = typeof displayModes[number];
 export type SiteAppearance = { defaultMode: DisplayMode; accentColor: string };
 export const accentColorPattern = /^#[0-9a-f]{6}$/i;
-export const defaultSiteAppearance: SiteAppearance = { defaultMode: 'system', accentColor: '#4338ca' };
+export const defaultSiteAppearance: SiteAppearance = { defaultMode: 'system', accentColor: '#007671' };
 
 export type SiteSettings = {
   title: string;

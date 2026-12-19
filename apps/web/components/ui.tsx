@@ -16,7 +16,10 @@ export function Brand({ large = false, settings }: { large?: boolean; settings: 
   return <div className={large ? "brand brand-large" : "brand"}>
     <span className={showLogo ? "brand-mark custom-logo" : "brand-mark"} aria-hidden="true">{showLogo
       ? <img className="brand-logo" src={logoUrl} alt="" onError={() => setBrokenLogo(logoUrl)} />
-      : <PackageOpen strokeWidth={2.15} />}</span>
+      : <svg viewBox="0 0 64 44" fill="currentColor" focusable="false">
+          <path d="M4 22C14 19 16 3 32 3c12 0 16 14 31 6-6 10-15 15-25 10C23 11 20 29 4 22Z" />
+          <path d="M0 37c12-2 18-17 30-16 12 0 18 13 31 5-5 10-15 16-27 11C20 30 14 44 0 37Z" />
+        </svg>}</span>
     <span><strong title={title}>{title}</strong>{subtitle && <small title={subtitle}>{subtitle}</small>}</span>
   </div>;
 }
@@ -60,7 +63,7 @@ export function ProviderMark({ provider }: { provider?: ProviderId }) {
   const isEdge = provider === "tencent-edgeone";
   const isVercel = provider === "vercel";
   const Icon = isVercel ? Triangle : isEdge ? Globe2 : provider === "cloudflare-workers" ? CloudCog : Cloud;
-  return <span className={"provider-mark " + (isEdge ? "edge" : provider && !isVercel ? "cloud" : "")} aria-hidden="true"><Icon size={18} strokeWidth={1.8} /></span>;
+  return <span className="provider-mark" data-provider={provider} aria-hidden="true"><Icon size={18} strokeWidth={1.8} /></span>;
 }
 
 export function ProviderLabel({ provider }: { provider?: ProviderId }) {

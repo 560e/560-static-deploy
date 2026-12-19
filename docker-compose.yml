@@ -91,6 +91,7 @@ services:
       SSO_CLIENT_ID: ${SSO_CLIENT_ID:-}
       SSO_CLIENT_SECRET: ${SSO_CLIENT_SECRET:-}
       SSO_WECHAT_PROVIDER: ${SSO_WECHAT_PROVIDER:-}
+      SSO_BROWSER_REUSE_ENABLED: ${SSO_BROWSER_REUSE_ENABLED:-false}
       DNS_MANAGED_ZONES: ${DNS_MANAGED_ZONES:-[]}
     networks: [default, data]
     volumes:

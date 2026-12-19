@@ -11,7 +11,7 @@ import { Field, Loading, Problem, SectionHead } from "./ui";
 
 type SsoStart = { mode: "LOGIN" } | { mode: "LINK"; password: string; returnTo?: "/settings/wechat" };
 type SsoMode = SsoStart["mode"];
-type SsoStatus = { enabled: boolean; linked: boolean; passwordLoginEnabled: boolean };
+type SsoStatus = { enabled: boolean; linked: boolean; passwordLoginEnabled: boolean; browserReuse?: boolean };
 
 const ssoPath = "/auth/sso";
 const loopbackHosts = new Set(["localhost", "127.0.0.1", "[::1]"]);
@@ -85,6 +85,54 @@ export function useSso(mode: SsoMode) {
   }, []);
 
   return { status, starting, pendingScan, passwordLoginEnabled, problem: problem ?? callbackProblem(mode, result, passwordLoginEnabled), start };
+}
+
+const callbackPath = "/api/v1/auth/sso/callback";
+
+async function checkBrowserSession(authorizationUrl: string, state: string, signal: AbortSignal) {
+  const auth = new URL(trustedAuthorizationUrl(authorizationUrl));
+  const sameSite = (location.origin === "https://demo.560e.com" && auth.origin === "https://auth.560e.com") ||
+    (location.protocol === "http:" && auth.protocol === "http:" &&
+      loopbackHosts.has(location.hostname) && auth.hostname === location.hostname);
+  if (!sameSite || auth.pathname !== "/login/oauth/authorize" || auth.hash ||
+    auth.searchParams.get("redirect_uri") !== new URL(callbackPath, location.origin).href ||
+    auth.searchParams.get("prompt") !== "none" || auth.searchParams.get("state") !== state || !/^[\w-]{43}$/.test(state)) {
+    return false;
+  }
+  // The browser sends its own same-site SSO cookie. Only Demo's callback can
+  // record a verified result. An opaque response alone grants nothing.
+  await fetch(auth, { mode: "no-cors", credentials: "include", redirect: "follow", referrerPolicy: "no-referrer",
+    cache: "no-store", signal });
+  return true;
+}
+
+export function useSilentWechatLogin(enabled: boolean, onSuccess: (session: Session) => void) {
+  const [finished, setFinished] = useState(false);
+  useEffect(() => {
+    if (!enabled || finished) return;
+    const request = new AbortController();
+    const { signal } = request;
+    let disposed = false;
+    const timeout = setTimeout(() => request.abort(), 6500);
+    async function attempt() {
+      try {
+        const { authorizationUrl, state } = await api<{ authorizationUrl: string; state: string }>(ssoPath + "/start", undefined,
+          { body: { mode: "SILENT" }, signal });
+        if (!await checkBrowserSession(authorizationUrl, state, signal) || signal.aborted) return;
+        const result = await api<{ status: string }>(ssoPath + "/silent/complete", undefined, { body: { state }, signal });
+        if (result.status !== "signed_in" || signal.aborted) return;
+        const session = await api<Session>("/auth/session", undefined, { signal });
+        if (!signal.aborted) onSuccess(session);
+      } catch { /* The normal login controls remain available when reuse fails. */ }
+      finally {
+        clearTimeout(timeout);
+        if (!disposed) setFinished(true);
+      }
+    }
+    void attempt();
+    return () => { disposed = true; request.abort(); clearTimeout(timeout); };
+  }, [enabled, finished, onSuccess]);
+  return enabled && !finished;
 }
 
 type LoginQr = { state: string; imageUrl: string; expiresIn: number };

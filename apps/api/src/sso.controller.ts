@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { opaqueToken, passwordMatches, tokenHash, type Sealed } from '@560/security';
 import type { Prisma } from '@560/database';
 import { ApiError, loginInput, parse } from './common.ts';
-import { APP, ApiContext, readCookie } from './context.ts';
+import { APP, ApiContext, browserReuseSuppressed, readCookie } from './context.ts';
 import { ssoConfigContext, ssoConfigKey } from '../../../packages/security/src/sso-credential.ts';
 import { lockLoginPolicy, passwordLoginEnabled, passwordLoginKey } from './login-policy.ts';
 import { deploymentSsoSettings, discoverSso, ssoCallbackPath, ssoProviderPattern, ssoSettings, type SsoSettings } from './sso-oidc.ts';
@@ -13,19 +13,23 @@ import { finishWechatQr, startWechatQr, wechatQrStatus, type WechatQrFlow } from
 
 export const ssoStartInput = z.discriminatedUnion('mode', [
   z.strictObject({ mode: z.literal('LOGIN') }),
+  z.strictObject({ mode: z.literal('SILENT') }),
   z.strictObject({ mode: z.literal('LINK'), password: z.string().min(1).max(128), returnTo: z.literal('/settings/wechat').optional() }),
 ]);
 
 type Binding = { userId: string; sessionId: string };
-type Flow = { verifier: string; nonce: string; binding?: Binding; revision?: string; returnTo?: '/settings/wechat' };
+type Flow = { verifier: string; nonce: string; binding?: Binding; revision?: string; returnTo?: '/settings/wechat'; silent?: true };
 type QrFlow = Flow & { qr: WechatQrFlow; revision: string };
 const flowTtl = 720;
+const silentTtl = 45;
 const bindingTtl = 300;
 const flowTokenPattern = /^[A-Za-z0-9_-]{43}$/;
 const takeFlow = "local v = redis.call('GET', KEYS[1]); if v then redis.call('DEL', KEYS[1]) end; return v";
 const flowKey = (state: string, browser: string) => 'deploy560:sso-flow:' + tokenHash(state + ':' + browser);
+const silentKey = (state: string, browser: string) => 'deploy560:sso-ready:' + tokenHash(state + ':' + browser);
 const qrKey = (state: string, browser: string) => 'deploy560:sso-qr:' + tokenHash(state + ':' + browser);
-const qrStatusInput = z.strictObject({ state: z.string().regex(flowTokenPattern) });
+export const ssoStateInput = z.strictObject({ state: z.string().regex(flowTokenPattern) });
+const silentProof = z.strictObject({ subject: z.string().regex(/^[a-f0-9]{64}$/), revision: z.string() });
 const qrUnavailable = () => new ApiError(503, 'SSO_QR_UNAVAILABLE', '暂时无法获取微信二维码，请稍后重试');
 const bindingKey = (revision: string, state: string, browser: string) => 'deploy560:sso-binding:' + tokenHash(revision + ':' + state + ':' + browser);
 const enabledKey = 'auth.sso.enabled';
@@ -103,8 +107,44 @@ export class SsoController {
       response_type: 'code', scope: 'openid', redirect_uri: settings.callback,
       provider_hint: settings.provider, state, nonce: flow.nonce,
       code_challenge: await openid.calculatePKCECodeChallenge(flow.verifier), code_challenge_method: 'S256',
-      prompt: 'login',
+      prompt: flow.silent ? 'none' : 'login',
     });
+  }
+
+  private browserReuse(settings: SsoSettings) {
+    if (process.env.SSO_BROWSER_REUSE_ENABLED !== 'true') return false;
+    const origin = this.ctx.publicOrigin;
+    return (origin.origin === 'https://demo.560e.com' && settings.issuer.origin === 'https://auth.560e.com') ||
+      (process.env.SSO_ALLOW_HTTP_LOOPBACK === 'true' && origin.protocol === 'http:' &&
+        settings.issuer.protocol === 'http:' && origin.hostname === settings.issuer.hostname);
+  }
+
+  private async sessionUser(request: Request) {
+    try { return await this.ctx.authenticate(request); }
+    catch (error) {
+      if (!(error instanceof ApiError) || error.code !== 'AUTH_REQUIRED') throw error;
+    }
+  }
+
+  private ordinaryIdentity(db: Pick<Prisma.TransactionClient, 'ssoIdentity'>, subject: string) {
+    return db.ssoIdentity.findFirst({
+      where: { identityHash: subject, user: { active: true, globalAdmin: false, memberships: { none: { role: 'ADMIN' } } } },
+      select: { userId: true },
+    });
+  }
+
+  private async silentCallback(current: URL, state: string, browser: string, flow: Flow) {
+    const settings = await this.requireAvailable(undefined, flow.revision);
+    const issuers = current.searchParams.getAll('iss');
+    if (!this.browserReuse(settings) || current.searchParams.has('error') || issuers.length !== 1 ||
+      issuers[0] !== settings.issuer.origin) return false;
+    const claims = await this.identityClaims(settings, current, state, flow);
+    const subject = tokenHash(claims.iss + '\0' + claims.sub);
+    if (!await this.ordinaryIdentity(this.ctx.db, subject)) return false;
+    const key = silentKey(state, browser);
+    const sealed = this.ctx.cipher.seal(JSON.stringify({ subject, revision: settings.revision }), key);
+    await this.ctx.redis.set(key, JSON.stringify(sealed), 'EX', silentTtl);
+    return true;
   }
 
   private async identityClaims(settings: SsoSettings, current: URL, state: string, flow: Flow) {
@@ -214,7 +254,8 @@ export class SsoController {
     } catch (error) {
       if (!(error instanceof ApiError) || error.code !== 'AUTH_REQUIRED') throw error;
     }
-    return { enabled: true, linked: false, passwordLoginEnabled };
+    return { enabled: true, linked: false, passwordLoginEnabled,
+      ...(this.browserReuse(settings) && !browserReuseSuppressed(request) && { browserReuse: true }) };
   }
 
   @Post('start')
@@ -224,17 +265,28 @@ export class SsoController {
     const settings = await this.requireAvailable();
     const input = parse(ssoStartInput, body);
     await this.ctx.throttle('sso-start', 600, 60);
+    const silent = input.mode === 'SILENT';
+    if (silent && (!this.browserReuse(settings) || browserReuseSuppressed(request) || await this.sessionUser(request))) {
+      throw new ApiError(409, 'SSO_SILENT_UNAVAILABLE', '请使用现有登录方式');
+    }
     const binding = input.mode === 'LINK' ? await this.authorizeBinding(request, input.password) : undefined;
     const state = openid.randomState();
     const browser = opaqueToken();
-    const flow: Flow = { verifier: openid.randomPKCECodeVerifier(), nonce: openid.randomNonce(), binding,
+    const nonce = openid.randomNonce();
+    const flow: Flow = { verifier: openid.randomPKCECodeVerifier(), nonce: silent ? 'sso1_' + nonce : nonce, binding,
+      ...(silent && { silent: true as const }),
       revision: settings.revision, ...(input.mode === 'LINK' && { returnTo: input.returnTo }) };
     const authorization = await this.authorization(settings, state, flow);
+    if (silent && authorization.pathname !== '/login/oauth/authorize') {
+      throw new ApiError(409, 'SSO_SILENT_UNAVAILABLE', '请使用现有登录方式');
+    }
     const key = flowKey(state, browser);
     const sealed = this.ctx.cipher.seal(JSON.stringify(flow), key);
-    await this.ctx.redis.set(key, JSON.stringify(sealed), 'EX', flowTtl);
-    response.cookie(this.flowCookie(state), browser, { ...this.cookieOptions, maxAge: flowTtl * 1000 });
-    return { authorizationUrl: authorization.href };
+    const ttl = silent ? silentTtl : flowTtl;
+    await this.ctx.redis.set(key, JSON.stringify(sealed), 'EX', ttl);
+    response.cookie(this.flowCookie(state), browser, { ...this.cookieOptions, maxAge: ttl * 1000 });
+    if (silent) response.setHeader('Cache-Control', 'no-store');
+    return { authorizationUrl: authorization.href, ...(silent && { state }) };
   }
 
   @Post('qr')
@@ -263,7 +315,7 @@ export class SsoController {
   async pollQr(@Req() request: Request, @Res({ passthrough: true }) response: Response, @Body() body: unknown) {
     this.ctx.csrf(request);
     response.setHeader('Cache-Control', 'no-store');
-    const { state } = parse(qrStatusInput, body);
+    const { state } = parse(ssoStateInput, body);
     const cookieName = this.flowCookie(state);
     const browser = readCookie(request, cookieName);
     if (!browser || !flowTokenPattern.test(browser)) return { status: 'expired' };
@@ -327,8 +379,14 @@ export class SsoController {
         response.redirect(303, '/?sso=failed');
         return;
       }
-      response.clearCookie(cookieName, this.cookieOptions);
       const flow = JSON.parse(this.ctx.cipher.open(JSON.parse(saved), key)) as Flow;
+      if (flow.silent) {
+        const ready = await this.silentCallback(current, state, browser, flow).catch(() => false);
+        if (!ready) response.clearCookie(cookieName, this.cookieOptions);
+        response.set({ 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' }).status(204).end();
+        return;
+      }
+      response.clearCookie(cookieName, this.cookieOptions);
       if (flow.binding) destination = flow.returnTo === '/settings/wechat' ? flow.returnTo : '/settings';
       const settings = await this.requireAvailable(undefined, flow.revision);
       if (current.searchParams.get('error') === 'access_denied') {
@@ -369,6 +427,40 @@ export class SsoController {
       response.redirect(303, '/');
     } catch {
       response.redirect(303, destination + '?sso=failed');
+    }
+  }
+
+  @Post('silent/complete')
+  @HttpCode(200)
+  async completeSilent(@Req() request: Request, @Res({ passthrough: true }) response: Response, @Body() body: unknown) {
+    this.ctx.csrf(request);
+    response.setHeader('Cache-Control', 'no-store');
+    const { state } = parse(ssoStateInput, body);
+    if (browserReuseSuppressed(request)) return { status: 'scan' };
+    const cookieName = this.flowCookie(state);
+    const browser = readCookie(request, cookieName);
+    if (!browser || !flowTokenPattern.test(browser)) return { status: 'scan' };
+    const key = silentKey(state, browser);
+    const saved = await this.ctx.redis.eval(takeFlow, 1, key);
+    if (typeof saved !== 'string') return { status: 'scan' };
+    response.clearCookie(cookieName, this.cookieOptions);
+    const { subject, revision } = silentProof.parse(JSON.parse(this.ctx.cipher.open(JSON.parse(saved), key)));
+    if (await this.sessionUser(request)) return { status: 'signed_in' };
+    try {
+      const identity = await this.ordinaryIdentity(this.ctx.db, subject);
+      if (!identity) return { status: 'scan' };
+      await this.ctx.createSession(response, identity.userId, {
+        beforeSession: async tx => {
+          const settings = await this.requireAvailable(tx, revision);
+          const current = await this.ordinaryIdentity(tx, subject);
+          if (!this.browserReuse(settings) || current?.userId !== identity.userId) {
+            throw new ApiError(409, 'SSO_SILENT_UNAVAILABLE', '请重新微信扫码');
+          }
+        },
+      });
+      return { status: 'signed_in' };
+    } catch {
+      return { status: 'scan' };
     }
   }
 

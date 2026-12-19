@@ -139,7 +139,7 @@ export async function finishWechatQr(issuer: URL, flow: WechatQrFlow) {
     body: JSON.stringify({
       type: 'code', application: flow.application, provider: flow.provider, code: code.parse(upstream.searchParams.get('code')),
       state: flow.application, invitationCode: '', redirectUri: endpoint(issuer, callbackPath).href,
-      method: 'signup', userCode: '', codeVerifier: flow.verifier,
+      method: 'signup', userCode: '', codeVerifier: flow.verifier, callbackState: flow.state,
     }),
   });
   if (!response.ok) throw new Error('SSO did not accept the WeChat callback');

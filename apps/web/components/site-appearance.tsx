@@ -14,7 +14,8 @@ const modes = [
 ] as const;
 
 const colors = [
-  { name: "靛蓝", value: defaultSiteAppearance.accentColor },
+  { name: "海青", value: defaultSiteAppearance.accentColor },
+  { name: "靛蓝", value: "#4338ca" },
   { name: "蓝色", value: "#2563eb" },
   { name: "青绿", value: "#0f766e" },
   { name: "紫色", value: "#7e22ce" },
@@ -94,7 +95,7 @@ export function SiteAppearancePanel({ appearance, globalAdmin, browserMode, onBr
             <div className="theme-custom-color">
               <input type="color" aria-label="自定义主题颜色" value={colorValid ? color : appearance.accentColor}
                 onChange={event => change({ accentColor: event.target.value })} />
-              <input type="text" aria-label="主题颜色 HEX" placeholder="#4338ca" value={value.accentColor}
+              <input type="text" aria-label="主题颜色 HEX" placeholder={defaultSiteAppearance.accentColor} value={value.accentColor}
                 maxLength={7} spellCheck={false} aria-invalid={!colorValid}
                 onChange={event => change({ accentColor: event.target.value })} />
             </div>
